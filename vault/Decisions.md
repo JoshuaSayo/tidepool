@@ -42,6 +42,12 @@ remix unless the video is one. The song is downloaded like any other track;
 without a match the video's AAC sound is copied to `.m4a` with ffmpeg. Songs
 that would land on the same path are downloaded once.
 
+**Songs Tidal no longer streams come from another release.** tiddl logs
+"Can't stream" and skips tracks with `allowStreaming: false` (old copies that
+playlists still point to). Tidepool searches for the same recording (ISRC),
+else the same artist and title within 5 s, on a release Tidal streams, and
+downloads that ([[song_match.rs]] `same_song`).
+
 **Listen on 127.0.0.1 by default.** Safer on a work network. Use
 `--host 0.0.0.0` (and `ADMIN_PASSWORD`) to reach it from a phone.
 

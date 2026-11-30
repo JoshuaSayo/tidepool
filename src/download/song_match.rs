@@ -1,5 +1,6 @@
-//! Music videos as songs: find the Tidal track a music video is made for, so a
-//! playlist's videos can be saved as audio (`videos_filter = "audio"`).
+//! Finding songs on Tidal: the track a music video is made for, so a
+//! playlist's videos can be saved as audio (`videos_filter = "audio"`), and
+//! another release of a track Tidal no longer streams.
 
 use crate::tidal::models::{Track, Video};
 
@@ -147,6 +148,51 @@ pub fn best_match<'a>(video: &Video, tracks: &'a [Track]) -> Option<&'a Track> {
         .map(|(_, t)| t)
 }
 
+/// Another release of `orig` that Tidal streams: the same recording (ISRC),
+/// else the same artist and title at the same length.
+pub fn same_song<'a>(orig: &Track, tracks: &'a [Track]) -> Option<&'a Track> {
+    let isrc = orig.isrc.as_deref().map(str::trim).filter(|i| !i.is_empty());
+    let ids: Vec<u64> = orig.artist.iter().chain(orig.artists.iter()).map(|a| a.id).filter(|id| *id != 0).collect();
+    let names: Vec<String> = orig.artist.iter().chain(orig.artists.iter()).map(|a| normalize(&a.name)).collect();
+    let full = normalize(&full_title(orig));
+    let base = base_title(&full_title(orig));
+    let orig_is_other = is_other_version(&full_title(orig));
+    let close = |t: &Track| orig.duration == 0 || t.duration.abs_diff(orig.duration) <= 5;
+
+    tracks
+        .iter()
+        .filter(|t| t.allow_streaming && t.id != orig.id)
+        .filter_map(|t| {
+            if isrc.is_some() && t.isrc.as_deref().map(str::trim) == isrc {
+                return Some((3, t));
+            }
+            let same_artist = t.artist.iter().chain(t.artists.iter()).any(|a| ids.contains(&a.id) || names.contains(&normalize(&a.name)));
+            if !same_artist || !close(t) || (!orig_is_other && is_other_version(&full_title(t))) {
+                return None;
+            }
+            if normalize(&full_title(t)) == full {
+                Some((2, t))
+            } else if !base.is_empty() && base_title(&full_title(t)) == base {
+                Some((1, t))
+            } else {
+                None
+            }
+        })
+        .max_by(|(sa, a), (sb, b)| {
+            sa.cmp(sb)
+                .then((a.explicit == orig.explicit).cmp(&(b.explicit == orig.explicit)))
+                .then(quality_rank(a).cmp(&quality_rank(b)))
+                .then(b.duration.abs_diff(orig.duration).cmp(&a.duration.abs_diff(orig.duration)))
+        })
+        .map(|(_, t)| t)
+}
+
+/// What to search Tidal for to find another release of a track.
+pub fn track_query(t: &Track) -> String {
+    let artist = t.artist.as_ref().or(t.artists.first()).map(|a| a.name.as_str()).unwrap_or("");
+    format!("{artist} {}", base_or_song(&t.title)).trim().to_string()
+}
+
 /// What to search Tidal for: main artist and song title.
 pub fn search_query(video: &Video) -> String {
     let artist = video.artist.as_ref().or(video.artists.first()).map(|a| a.name.as_str()).unwrap_or("");
@@ -230,6 +276,31 @@ mod tests {
         assert_eq!(best_match(&v, &tracks).map(|t| t.id), Some(2));
         let only_inst = vec![track(1, "3D", Some("Instrumental"), 7, 200, true)];
         assert!(best_match(&v, &only_inst).is_none());
+    }
+
+    #[test]
+    fn unavailable_track_finds_its_reissue() {
+        let mut old = track(580483, "Misery Business", None, 7, 211, false);
+        old.allow_streaming = false;
+        old.isrc = Some("USAT20702437".into());
+        let mut reissue = track(77_000_001, "Misery Business", None, 7, 212, false);
+        reissue.isrc = Some("USAT20702437".into());
+        let live = track(77_000_002, "Misery Business", Some("Live"), 7, 260, false);
+        let inst = track(77_000_003, "Misery Business", Some("Instrumental"), 7, 211, false);
+        let other_artist = track(77_000_004, "Misery Business", None, 99, 211, false);
+        let mut locked = reissue.clone();
+        locked.id = 77_000_005;
+        locked.allow_streaming = false;
+        let found = |list: Vec<Track>| same_song(&old, &list).map(|t| t.id);
+
+        assert_eq!(found(vec![live.clone(), inst.clone(), reissue.clone(), other_artist.clone(), locked.clone()]), Some(77_000_001));
+        // No ISRC match: same artist, title and length still count.
+        let mut same_title = reissue.clone();
+        same_title.isrc = Some("OTHER".into());
+        assert_eq!(found(vec![live.clone(), same_title]), Some(77_000_001));
+        // Never a live, instrumental or other artist's version, nor one Tidal doesn't stream either.
+        assert_eq!(found(vec![live, inst, other_artist, locked, old.clone()]), None);
+        assert_eq!(track_query(&old), "Jung Kook Misery Business");
     }
 
     #[test]

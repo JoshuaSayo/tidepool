@@ -566,6 +566,30 @@ impl Engine {
         }
     }
 
+    /// A track Tidal no longer streams (greyed out in Tidal's apps): the same
+    /// song from a release it does stream, if there is one.
+    async fn playable(&self, t: Track) -> Track {
+        if t.allow_streaming {
+            return t;
+        }
+        match self.api.search_tracks(&song_match::track_query(&t), 25).await {
+            Ok(found) => match song_match::same_song(&t, &found) {
+                Some(r) => {
+                    self.log(format!(
+                        "🔁 Tidal no longer streams '{}' from '{}': downloading it from '{}' instead",
+                        t.title, t.album.title, r.album.title
+                    ));
+                    r.clone()
+                }
+                None => t,
+            },
+            Err(e) => {
+                self.log(format!("⚠️ Could not search Tidal for another release of '{}': {e:#}", t.title));
+                t
+            }
+        }
+    }
+
     /// Download URLs in order into one file (via a `.part` file), retrying
     /// the whole file up to 3 times on network errors.
     async fn fetch_to_file(&self, urls: &[String], target: &Path) -> Result<()> {
@@ -622,6 +646,7 @@ impl Engine {
 
     async fn do_track(self: Arc<Self>, id: &str) -> Result<()> {
         let track = self.api.track(id).await?;
+        let track = self.playable(track).await;
         let album = self.api.album(&track.album.id.to_string()).await?;
         let media = Media::Track(Box::new(track.clone()));
         let q = self.template_quality(&media);
@@ -722,6 +747,15 @@ impl Engine {
             .collect();
         let mut audio_paths: std::collections::HashSet<String> = Default::default();
         for (i, mut media) in medias {
+            if let Media::Track(t) = media {
+                let orig = t.id;
+                let t = self.playable(*t).await;
+                if t.id != orig && !songs.insert(t.id) {
+                    self.log(format!("⏭️ '{}' is already in this list", t.title));
+                    continue;
+                }
+                media = Media::Track(Box::new(t));
+            }
             let mut audio_only = false;
             if let (Media::Video(v), "audio") = (&media, self.videos_filter.as_str()) {
                 match self.song_for_video(v).await {
@@ -882,7 +916,14 @@ impl Engine {
         let mut plans = vec![];
         let mut albums: std::collections::HashMap<u64, Album> = Default::default();
         let template = self.cfg.templates.track().to_string();
+        let mut ids: std::collections::HashSet<u64> = tracks.iter().map(|t| t.id).collect();
         for t in tracks {
+            let orig = t.id;
+            let t = self.playable(t).await;
+            if t.id != orig && !ids.insert(t.id) {
+                self.log(format!("⏭️ '{}' is already in your favorites", t.title));
+                continue;
+            }
             if let std::collections::hash_map::Entry::Vacant(slot) = albums.entry(t.album.id) {
                 if let Ok(a) = self.api.album(&t.album.id.to_string()).await {
                     slot.insert(a);
