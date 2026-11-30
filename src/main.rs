@@ -50,7 +50,9 @@ fn main() -> Result<()> {
     settings::load_dotenv(&paths.root.join(".env"));
 
     tracing_subscriber::fmt()
-        .with_env_filter(tracing_subscriber::EnvFilter::try_from_default_env().unwrap_or_else(|_| "info,hyper=warn,reqwest=warn".into()))
+        .with_env_filter(
+            tracing_subscriber::EnvFilter::try_from_default_env().unwrap_or_else(|_| "info,hyper=warn,reqwest=warn,lofty=error".into()),
+        )
         .with_target(false)
         .init();
 

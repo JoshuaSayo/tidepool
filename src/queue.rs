@@ -547,6 +547,19 @@ impl Queue {
         self.add_log(&id, "---------------------".into(), false).await;
         self.add_log(&id, format!("🎵 DOWNLOAD {} {} - {}", item.kind, item.artist, item.title), false).await;
         self.add_log(&id, "---------------------".into(), false).await;
+        if !matches!(item.kind.as_str(), "artist" | "favorite_albums") {
+            let library = self.config.read().await.download.download_path();
+            self.add_log(
+                &id,
+                format!(
+                    "📁 Files are saved in {} first and moved to {} when this download finishes.",
+                    self.paths.item_processing_dir(&id).display(),
+                    library.display()
+                ),
+                false,
+            )
+            .await;
+        }
 
         // Artists and favorite albums are expanded into album items, like Tidarr.
         let expand_artist = item.kind == "artist" && std::env::var("ARTIST_SINGLE_DOWNLOAD").as_deref() != Ok("true");
