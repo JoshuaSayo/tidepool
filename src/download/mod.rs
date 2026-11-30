@@ -354,11 +354,36 @@ impl Engine {
         }
     }
 
+    /// A file this download already finished before it was paused or Tidepool
+    /// was closed (it is still in the item's temporary folder).
+    async fn finished_earlier(&self, rel: &str, exts: &[&str]) -> Option<PathBuf> {
+        for ext in exts {
+            let p = self.resolve(&self.job.out_dir, &format!("{rel}{ext}"));
+            if !p.is_file() {
+                continue;
+            }
+            // An .m4a left before its FLAC was extracted: finish that step now.
+            if *ext == ".m4a" {
+                let q = p.clone();
+                if let Ok(Ok(done)) = tokio::task::spawn_blocking(move || flac::finalize_audio_file(&q)).await {
+                    return Some(done);
+                }
+            }
+            return Some(p);
+        }
+        None
+    }
+
     /// Returns (path, was_downloaded) or None when skipped.
     async fn download_track(&self, t: &Track, rel: &str) -> Result<Option<(PathBuf, bool)>> {
         if !t.allow_streaming {
             self.log(format!("🚫 Can't stream {} ({})", t.title, t.id));
             return Ok(None);
+        }
+        if let Some(p) = self.finished_earlier(rel, &[".flac", ".m4a"]).await {
+            self.counters.downloaded.fetch_add(1, Ordering::Relaxed);
+            self.log(format!("⏭️ Already downloaded {} → {}", t.title, display_rel(&self.job.out_dir, &p)));
+            return Ok(Some((p, true)));
         }
         let quality = tidal_track_quality(&self.job.quality);
         let predicted =
@@ -421,6 +446,11 @@ impl Engine {
         if !v.allow_streaming {
             self.log(format!("🚫 Can't stream {} ({})", v.title, v.id));
             return Ok(None);
+        }
+        if let Some(p) = self.finished_earlier(rel, &[".mp4", ".ts"]).await {
+            self.counters.downloaded.fetch_add(1, Ordering::Relaxed);
+            self.log(format!("⏭️ Already downloaded {} → {}", v.title, display_rel(&self.job.out_dir, &p)));
+            return Ok(Some((p, true)));
         }
         let existing = self.resolve(&self.cfg.download.scan_path(), &format!("{rel}.mp4"));
         let mut verb = "Downloaded";

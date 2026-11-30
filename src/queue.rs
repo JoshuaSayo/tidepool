@@ -192,10 +192,14 @@ impl Queue {
                 }
             }
         }
-        // Leftovers from a previous run
+        // Leftovers of items no longer queued. Folders of queued items are kept,
+        // so an interrupted download resumes instead of starting over.
+        let keep: HashSet<String> = self.state.lock().await.items.iter().map(|i| crate::paths::sanitize_id(&i.id)).collect();
         if let Ok(rd) = std::fs::read_dir(&self.paths.processing) {
             for e in rd.flatten() {
-                let _ = std::fs::remove_dir_all(e.path());
+                if !keep.contains(&e.file_name().to_string_lossy().to_string()) {
+                    let _ = std::fs::remove_dir_all(e.path());
+                }
             }
         }
         self.process().await;
@@ -398,7 +402,6 @@ impl Queue {
                 it.progress = None;
             }
             st.outputs.insert(id.clone(), VecDeque::new());
-            let _ = std::fs::remove_dir_all(self.paths.item_processing_dir(&id));
         }
         self.save(&st).await;
         self.notify(&st);
@@ -531,9 +534,9 @@ impl Queue {
                 let mut st = self.state.lock().await;
                 st.outputs.insert(id.clone(), VecDeque::new());
             }
-            if item.retry_count.unwrap_or(0) == 0 {
-                self.clean_folder(&id).await;
-            }
+            // Tracks finished in an earlier attempt are kept and skipped; half-written files are not.
+            let dir = self.paths.item_processing_dir(&id);
+            let _ = tokio::task::spawn_blocking(move || remove_partials(&dir)).await;
             let q = self.arc();
             // Hold the lock while spawning so the task can't finish before its handle is stored.
             let mut st = self.state.lock().await;
@@ -756,7 +759,11 @@ impl Queue {
         self.add_log(&id, format!("🕖 Moving files to {} ...", library.display()), false).await;
         let src = dir.clone();
         let dst = library.clone();
-        let moved = tokio::task::spawn_blocking(move || move_merge(&src, &dst)).await;
+        let moved = tokio::task::spawn_blocking(move || {
+            remove_partials(&src);
+            move_merge(&src, &dst)
+        })
+        .await;
         match moved {
             Ok(Ok(n)) => {
                 self.add_log(&id, format!("✅ Moved {n} file(s) to the library"), false).await;
@@ -797,6 +804,22 @@ impl Queue {
         let dir = self.paths.item_processing_dir(id);
         if dir.exists() {
             let _ = tokio::fs::remove_dir_all(&dir).await;
+        }
+    }
+}
+
+/// Delete half-written files (`.part` downloads, `.tmp.flac` conversions) under `dir`.
+pub fn remove_partials(dir: &Path) {
+    let Ok(rd) = std::fs::read_dir(dir) else { return };
+    for e in rd.flatten() {
+        let p = e.path();
+        if p.is_dir() {
+            remove_partials(&p);
+        } else {
+            let name = e.file_name().to_string_lossy().to_lowercase();
+            if name.ends_with(".part") || name.ends_with(".tmp.flac") {
+                let _ = std::fs::remove_file(&p);
+            }
         }
     }
 }
@@ -855,6 +878,20 @@ pub fn move_merge(src: &Path, dst: &Path) -> Result<usize> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn partial_files_are_removed() {
+        let dir = tempfile::tempdir().unwrap();
+        let sub = dir.path().join("Artist");
+        std::fs::create_dir_all(&sub).unwrap();
+        for f in ["Done.flac", "Half.flac.part", "Song.tmp.flac", "Video.ts"] {
+            std::fs::write(sub.join(f), b"x").unwrap();
+        }
+        remove_partials(dir.path());
+        let mut left: Vec<String> = std::fs::read_dir(&sub).unwrap().map(|e| e.unwrap().file_name().to_string_lossy().into()).collect();
+        left.sort();
+        assert_eq!(left, vec!["Done.flac", "Video.ts"]);
+    }
 
     #[test]
     fn item_accepts_numeric_ids_and_parses_urls() {
