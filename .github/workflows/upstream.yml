@@ -1,11 +1,16 @@
-# Follows Tidarr and tiddl. See vault/Upstream sync.md.
+# Watches Tidarr and tiddl. See vault/Upstream sync.md.
+#
+# Daily it only notifies: an issue "Tidarr X is available" / "tiddl X is
+# available" per new release. Nothing changes until you run this workflow by
+# hand: tick "prepare" to get a pull request with Tidarr's UI changes merged in,
+# or give "port_issue" to have Claude draft a port of server/downloader changes.
 #
 # Optional settings (repository Settings > Secrets and variables > Actions):
 # - secret UPSTREAM_BOT_TOKEN: a fine-grained token with contents + pull
 #   requests write. Without it the PR is opened with the built-in token, and
 #   GitHub does not run CI on it until you push to it or re-run checks.
-# - variable ENABLE_CLAUDE_PORTING=true and secret ANTHROPIC_API_KEY: Claude
-#   drafts a PR for each new "Port ..." issue.
+# - variable ENABLE_CLAUDE_PORTING=true and secret ANTHROPIC_API_KEY: needed
+#   for "port_issue" (Claude drafts a pull request for that issue).
 # Also enable Settings > Actions > General > "Allow GitHub Actions to create
 # and approve pull requests".
 name: Upstream sync
@@ -15,8 +20,15 @@ on:
     - cron: '17 6 * * *'
   workflow_dispatch:
     inputs:
+      prepare:
+        description: 'Merge the new Tidarr UI into a pull request for review'
+        type: boolean
+        default: false
       ref:
-        description: 'Tidarr ref to sync the UI to (default: latest release)'
+        description: 'Tidarr ref to use (default: latest release)'
+        required: false
+      port_issue:
+        description: 'Issue number for Claude to port (needs ENABLE_CLAUDE_PORTING)'
         required: false
 
 permissions:
@@ -30,6 +42,7 @@ concurrency:
 
 jobs:
   watch:
+    if: github.event_name == 'schedule' || inputs.port_issue == ''
     runs-on: ubuntu-latest
     outputs:
       backend_issues: ${{ steps.watch.outputs.backend_issues }}
@@ -43,7 +56,7 @@ jobs:
       - id: watch
         env:
           GITHUB_TOKEN: ${{ github.token }}
-        run: python scripts/upstream_watch.py ${{ inputs.ref && format('--ref {0}', inputs.ref) || '' }}
+        run: python scripts/upstream_watch.py ${{ inputs.prepare && '--prepare' || '' }} ${{ inputs.ref && format('--ref {0}', inputs.ref) || '' }}
 
       - if: steps.watch.outputs.ui_changed == 'true'
         uses: pnpm/action-setup@v6
@@ -83,14 +96,10 @@ jobs:
               || gh pr create --head "$branch" --base main --title "Sync web UI with Tidarr $VERSION" --body-file "$body"
           fi
 
+  # Only when asked: Actions > Upstream sync > Run workflow with port_issue.
   port:
-    needs: watch
-    if: vars.ENABLE_CLAUDE_PORTING == 'true' && needs.watch.outputs.backend_issues != '[]' && needs.watch.outputs.backend_issues != ''
+    if: github.event_name == 'workflow_dispatch' && inputs.port_issue != '' && vars.ENABLE_CLAUDE_PORTING == 'true'
     runs-on: ubuntu-latest
-    strategy:
-      max-parallel: 1
-      matrix:
-        issue: ${{ fromJSON(needs.watch.outputs.backend_issues) }}
     permissions:
       contents: write
       pull-requests: write
@@ -104,7 +113,7 @@ jobs:
           anthropic_api_key: ${{ secrets.ANTHROPIC_API_KEY }}
           github_token: ${{ github.token }}
           prompt: |
-            Read issue #${{ matrix.issue }} in ${{ github.repository }}. It lists upstream
+            Read issue #${{ inputs.port_issue }} in ${{ github.repository }}. It lists upstream
             changes (Tidarr server or tiddl) that Tidepool, a Rust port, may need.
             Use vault/Port map.md and vault/Architecture.md to find the matching Rust code.
             Port the changes that affect behaviour Tidepool already implements; skip

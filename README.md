@@ -128,11 +128,13 @@ batches.
 
 ## Staying up to date
 
-- **The app:** the settings page shows when a new release is out. Download it
-  and replace `tidepool.exe`; your `tidepool-data` stays.
-- **Upstream changes:** a daily GitHub Action watches Tidarr and tiddl. New
-  Tidarr UI changes arrive as a pull request; server and tiddl changes open an
-  issue to port (optionally drafted by Claude). See
+- **The app:** the settings page shows when a new release is out; it never
+  updates itself. Download it and replace `tidepool.exe`; your
+  `tidepool-data` stays.
+- **Upstream changes:** a daily GitHub Action watches Tidarr and tiddl and
+  only notifies you: each new release becomes an issue ("Tidarr X is
+  available") with what changed. Nothing changes until you run the workflow by
+  hand to prepare a pull request for review. See
   [vault/Upstream sync.md](vault/Upstream%20sync.md).
 
 ## Second brain (Obsidian)

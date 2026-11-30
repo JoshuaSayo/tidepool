@@ -1,16 +1,21 @@
 #!/usr/bin/env python3
-"""Keep Tidepool in step with upstream Tidarr and tiddl.
+"""Keep an eye on upstream Tidarr and tiddl for Tidepool.
 
-Run daily by .github/workflows/upstream.yml (standard library only):
+Run daily by .github/workflows/upstream.yml (standard library only).
 
-* Tidarr web UI (`app/`): when a new Tidarr release changes it, the changes are
-  merged into `ui/` with a three-way merge (upstream before -> upstream after,
-  applied on top of our rebranded copy). Files we changed that upstream also
-  changed are merged line by line; real conflicts keep our version and are
-  listed for review. The workflow then opens a pull request.
-* Tidarr server (`api/`) and tiddl: these are ported to Rust by hand (or by
-  Claude when enabled), so an issue is opened with the release notes, the
-  compare link and the list of changed files.
+By default it only *notifies*: when Tidarr or tiddl publish a release that
+Tidepool doesn't have yet, it opens one issue per release ("Tidarr X is
+available") with the release notes, the diff link and the files that changed
+in the web UI and the server. Nothing in the repository changes.
+
+With --prepare (run by hand from the Actions tab once you've looked):
+
+* Tidarr web UI (`app/`): the changes are merged into `ui/` with a three-way
+  merge (upstream before -> upstream after, applied on top of our rebranded
+  copy). Real conflicts keep our version and are listed. The workflow then
+  opens a pull request for review; nothing reaches `main` until it's merged.
+* Tidarr server (`api/`) and tiddl: ported to Rust by hand (or by Claude when
+  asked), so a "Port ..." issue is opened as the to-do.
 
 Outputs (for GitHub Actions, via $GITHUB_OUTPUT): ui_changed, ui_version,
 backend_issues (JSON list of issue numbers). A PR body is written to
@@ -174,7 +179,7 @@ def merge_ui(repo_dir: Path, old: str, new: str) -> dict:
 def ensure_issue(title: str, body: str) -> int | None:
     repo = os.environ.get("GITHUB_REPOSITORY")
     if not repo:
-        log(f"[dry] would open issue: {title}")
+        log(f"[dry] would open issue: {title}\n{body[:1500]}\n[dry] ---")
         return None
     issues = api(f"/repos/{repo}/issues?state=all&labels={LABEL}&per_page=100") or []
     for i in issues:
@@ -202,12 +207,93 @@ def set_output(key: str, value: str) -> None:
     log(f"output {key}={value}")
 
 
+HOW_TO = """### Bring it in (only when you're ready)
+- **Web UI:** Actions → *Upstream sync* → *Run workflow* with **prepare** ticked. It opens a pull request with
+  Tidarr's UI changes merged into Tidepool's; review it, and nothing reaches `main` until you merge it.
+- **Server / downloader:** these are ported to Rust by hand. Ask Claude in the Tidepool project, or run the
+  workflow with **port_issue** set to an issue number (needs `ENABLE_CLAUDE_PORTING`). It opens a draft PR.
+- **Not interested?** Close this issue. You won't be asked about this release again."""
+
+
+def notify(lock: dict, ref: str | None) -> None:
+    """Open one "X is available" issue per new upstream release; change nothing."""
+    t = lock["tidarr"]
+    rel = {"tag": ref, "notes": "", "url": f"https://github.com/{t['repo']}/tree/{ref}"} if ref else latest_release(t["repo"])
+    if rel:
+        repo_dir = clone(t["repo"], "tidarr")
+        new = rev(repo_dir, rel["tag"])
+        log(f"Tidarr latest: {rel['tag']} ({new[:7]})")
+        ui = changed(repo_dir, t["ui_commit"], new, "app/") if is_newer(repo_dir, t["ui_commit"], new) else []
+        srv = changed(repo_dir, t["api_commit"], new, "api/") if is_newer(repo_dir, t["api_commit"], new) else []
+        if ui or srv:
+            base = t["ui_commit"] if ui else t["api_commit"]
+            body = "\n".join(
+                [
+                    f"Tidarr **{rel['tag']}** is out (Tidepool is based on {t.get('ui_version') or t['ui_commit'][:7]}). "
+                    "Nothing in Tidepool has changed: look it over first.",
+                    "",
+                    f"- Release notes: {rel['url']}",
+                    f"- What changed: https://github.com/{t['repo']}/compare/{base[:12]}...{rel['tag']}",
+                    "",
+                    f"### Web UI (`app/`): {len(ui)} file(s)",
+                    file_list(ui, 40) or "_no changes_",
+                    "",
+                    f"### Server (`api/`): {len(srv)} file(s)",
+                    file_list(srv, 40) or "_no changes_",
+                    "",
+                    HOW_TO,
+                    "",
+                    "### Release notes",
+                    rel["notes"][:6000] or "_none_",
+                ]
+            )
+            ensure_issue(f"Tidarr {rel['tag']} is available", body)
+        else:
+            log("Tidarr: nothing new")
+
+    d = lock["tiddl"]
+    rel = latest_release(d["repo"])
+    if rel and rel["tag"] != d["version"]:
+        repo_dir = clone(d["repo"], "tiddl")
+        new = rev(repo_dir, rel["tag"])
+        if is_newer(repo_dir, d["commit"], new):
+            rows = changed(repo_dir, d["commit"], new, "tiddl/")
+            body = "\n".join(
+                [
+                    f"tiddl **{rel['tag']}** is out (Tidepool's downloader is ported from {d['version']}). "
+                    "Nothing in Tidepool has changed: look it over first.",
+                    "",
+                    f"- Release notes: {rel['url']}",
+                    f"- What changed: https://github.com/{d['repo']}/compare/{d['version']}...{rel['tag']}",
+                    "",
+                    f"### Downloader (`tiddl/`): {len(rows)} file(s)",
+                    file_list(rows, 40) or "_no changes_",
+                    "",
+                    HOW_TO,
+                    "",
+                    "### Release notes",
+                    rel["notes"][:6000] or "_none_",
+                ]
+            )
+            ensure_issue(f"tiddl {rel['tag']} is available", body)
+    else:
+        log("tiddl: nothing new")
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--ref", help="Tidarr ref to sync to instead of the latest release (e.g. main)")
+    ap.add_argument("--ref", help="Tidarr ref to look at instead of the latest release (e.g. main)")
+    ap.add_argument("--prepare", action="store_true", help="merge Tidarr's UI into ui/ and open port issues (default: only notify)")
     args = ap.parse_args()
 
     lock = json.loads(LOCK.read_text(encoding="utf-8"))
+    if not args.prepare:
+        notify(lock, args.ref)
+        set_output("ui_changed", "false")
+        set_output("ui_version", lock["tidarr"]["ui_version"])
+        set_output("backend_issues", "[]")
+        return 0
+
     backend_issues: list[int] = []
     ui_changed = False
 
