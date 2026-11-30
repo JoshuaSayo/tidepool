@@ -5,6 +5,7 @@
 //! the item's processing folder, tags them, and writes covers and m3u files.
 
 pub mod flac;
+pub mod song_match;
 pub mod stream;
 pub mod tags;
 pub mod template;
@@ -92,6 +93,8 @@ struct ItemMeta {
     credits: Vec<CreditsEntry>,
     cover: Option<Arc<CoverCache>>,
     album_review: String,
+    /// A playlist video with no matching song: keep only its sound.
+    audio_only: bool,
 }
 
 struct CoverCache {
@@ -272,7 +275,7 @@ impl Engine {
         let title = plan.media.title().to_string();
         let result = match &plan.media {
             Media::Track(t) => self.download_track(t, &plan.rel).await,
-            Media::Video(v) => self.download_video(v, &plan.rel).await,
+            Media::Video(v) => self.download_video(v, &plan.rel, plan.meta.audio_only).await,
         };
         let (path, downloaded) = match result {
             Ok(Some(r)) => r,
@@ -339,10 +342,27 @@ impl Engine {
                 tokio::task::spawn_blocking(move || tags::write_track_tags(&p, &meta)).await??;
             }
             Media::Video(v) => {
+                let p = path.to_path_buf();
                 if path.extension().is_some_and(|e| e == "mp4") {
-                    let p = path.to_path_buf();
                     let v = v.clone();
                     tokio::task::spawn_blocking(move || tags::write_video_tags(&p, &v)).await??;
+                } else if path.extension().is_some_and(|e| e == "m4a") {
+                    // The sound of a music video, tagged like a song.
+                    let mut artists: Vec<String> = v.artists.iter().map(|a| a.name.trim().to_string()).collect();
+                    if artists.is_empty() {
+                        artists.extend(v.artist.iter().map(|a| a.name.clone()));
+                    }
+                    let meta = tags::TrackMeta {
+                        title: song_match::song_title(&v.title),
+                        album_artist: v.artist.as_ref().map(|a| a.name.clone()).unwrap_or_default(),
+                        album_title: v.album.as_ref().and_then(|a| a.title.clone()).unwrap_or_default(),
+                        artists,
+                        date: date_only(v.stream_start_date.as_deref()),
+                        track_number: v.track_number,
+                        disc_number: v.volume_number,
+                        ..Default::default()
+                    };
+                    tokio::task::spawn_blocking(move || tags::write_track_tags(&p, &meta)).await??;
                 }
             }
         }
@@ -445,10 +465,13 @@ impl Engine {
         Ok(Some((final_path, true)))
     }
 
-    async fn download_video(&self, v: &Video, rel: &str) -> Result<Option<(PathBuf, bool)>> {
+    async fn download_video(&self, v: &Video, rel: &str, audio_only: bool) -> Result<Option<(PathBuf, bool)>> {
         if !v.allow_streaming {
             self.log(format!("🚫 Can't stream {} ({})", v.title, v.id));
             return Ok(None);
+        }
+        if audio_only {
+            return self.download_video_sound(v, rel).await;
         }
         if let Some(p) = self.finished_earlier(rel, &[".mp4", ".ts"]).await {
             self.counters.downloaded.fetch_add(1, Ordering::Relaxed);
@@ -464,8 +487,8 @@ impl Engine {
                 return Ok(Some((existing, false)));
             }
             verb = "Overwrote";
-        } else if self.videos_filter == "none" {
-            self.log(format!("Skipping '{}' due to video filter set to 'none'", v.title));
+        } else if matches!(self.videos_filter.as_str(), "none" | "audio") {
+            self.log(format!("Skipping '{}' due to video filter set to '{}'", v.title, self.videos_filter));
             return Ok(None);
         }
         let stream = self.api.video_stream(v.id, tidal_video_quality(&self.cfg.download.video_quality)).await?;
@@ -482,6 +505,65 @@ impl Engine {
         self.counters.downloaded.fetch_add(1, Ordering::Relaxed);
         self.log(format!("✅ {verb} {} [{}] → {}", v.title, stream.video_quality, display_rel(&self.job.out_dir, &final_path)));
         Ok(Some((final_path, true)))
+    }
+
+    /// A playlist's music video that has no matching song on Tidal: save the
+    /// video's sound as `.m4a` (needs ffmpeg).
+    async fn download_video_sound(&self, v: &Video, rel: &str) -> Result<Option<(PathBuf, bool)>> {
+        if let Some(p) = self.finished_earlier(rel, &[".m4a"]).await {
+            self.counters.downloaded.fetch_add(1, Ordering::Relaxed);
+            self.log(format!("⏭️ Already downloaded {} → {}", v.title, display_rel(&self.job.out_dir, &p)));
+            return Ok(Some((p, true)));
+        }
+        let existing = self.resolve(&self.cfg.download.scan_path(), &format!("{rel}.m4a"));
+        if existing.exists() && self.cfg.download.skip_existing {
+            self.counters.existing.fetch_add(1, Ordering::Relaxed);
+            self.log(format!("⏭️ Exists {} → {}", v.title, existing.display()));
+            return Ok(Some((existing, false)));
+        }
+        if ffmpeg_path().is_none() {
+            self.log(format!(
+                "⏭️ No song found on Tidal for the video '{}'. Put ffmpeg next to Tidepool to save its sound instead.",
+                v.title
+            ));
+            return Ok(None);
+        }
+        let stream = self.api.video_stream(v.id, tidal_video_quality(&self.cfg.download.video_quality)).await?;
+        let urls = stream::video_segment_urls(&self.http, &stream).await?;
+        let ts = self.resolve(&self.job.out_dir, &format!("{rel}.ts"));
+        self.fetch_to_file(&urls, &ts).await?;
+        let m4a = ffmpeg_extract_audio(&ts).await?;
+        self.counters.downloaded.fetch_add(1, Ordering::Relaxed);
+        self.log(format!("✅ Downloaded {} [sound of the music video, AAC] → {}", v.title, display_rel(&self.job.out_dir, &m4a)));
+        Ok(Some((m4a, true)))
+    }
+
+    /// The Tidal song a music video is made for: first on the video's album,
+    /// then by searching for its artist and title.
+    async fn song_for_video(&self, v: &Video) -> Option<Track> {
+        let as_tracks = |items: Vec<RawItem>| -> Vec<Track> {
+            items
+                .iter()
+                .filter_map(|r| match r.media() {
+                    Some(Media::Track(t)) => Some(*t),
+                    _ => None,
+                })
+                .collect()
+        };
+        if let Some(aid) = v.album.as_ref().and_then(|a| a.id) {
+            if let Ok(items) = self.api.album_items(&aid.to_string()).await {
+                if let Some(t) = song_match::best_match(v, &as_tracks(items)) {
+                    return Some(t.clone());
+                }
+            }
+        }
+        match self.api.search_tracks(&song_match::search_query(v), 25).await {
+            Ok(tracks) => song_match::best_match(v, &tracks).cloned(),
+            Err(e) => {
+                self.log(format!("⚠️ Could not search Tidal for the song of '{}': {e:#}", v.title));
+                None
+            }
+        }
     }
 
     /// Download URLs in order into one file (via a `.part` file), retrying
@@ -597,6 +679,7 @@ impl Engine {
             cover: cover.clone(),
             album_review: review,
             credits: vec![],
+            audio_only: false,
         };
         let mut plans = vec![];
         for raw in items {
@@ -628,8 +711,35 @@ impl Engine {
     async fn download_list(self: &Arc<Self>, playlist: &Playlist, items: Vec<RawItem>, template: &str, m3u_kind: &str) -> Result<()> {
         let mut plans = vec![];
         let mut albums: std::collections::HashMap<u64, Album> = Default::default();
-        for (i, raw) in items.iter().enumerate() {
-            let Some(media) = raw.media() else { continue };
+        let medias: Vec<(usize, Media)> = items.iter().enumerate().filter_map(|(i, raw)| raw.media().map(|m| (i, m))).collect();
+        // Songs already in the list, so a video's song isn't downloaded twice.
+        let mut songs: std::collections::HashSet<u64> = medias
+            .iter()
+            .filter_map(|(_, m)| match m {
+                Media::Track(t) => Some(t.id),
+                _ => None,
+            })
+            .collect();
+        let mut audio_paths: std::collections::HashSet<String> = Default::default();
+        for (i, mut media) in medias {
+            let mut audio_only = false;
+            if let (Media::Video(v), "audio") = (&media, self.videos_filter.as_str()) {
+                match self.song_for_video(v).await {
+                    Some(t) if !songs.insert(t.id) => {
+                        self.log(format!("⏭️ '{}' is a music video and its song is already in this list", v.title));
+                        continue;
+                    }
+                    Some(t) => {
+                        self.log(format!(
+                            "🎵 '{}' is a music video: downloading the song '{}' ({}) instead",
+                            v.title, t.title, t.album.title
+                        ));
+                        media = Media::Track(Box::new(t));
+                    }
+                    None if v.allow_streaming => audio_only = true,
+                    None => {}
+                }
+            }
             let album = match &media {
                 Media::Track(t) if template.contains("{album") => {
                     if let std::collections::hash_map::Entry::Vacant(slot) = albums.entry(t.album.id) {
@@ -651,13 +761,20 @@ impl Engine {
                 .with_playlist(playlist, (i + 1) as u32)
                 .with_value("mix_id", Val::Str(playlist.uuid.clone()));
             let Some(rel) = self.format(template, &ctx) else { continue };
+            // Two songs that would land in the same file (say a song and the
+            // song of its video under a different id): download it once.
+            if (matches!(media, Media::Track(_)) || audio_only) && !audio_paths.insert(rel.to_lowercase()) {
+                self.log(format!("⏭️ '{}' is already in this list → {rel}", media.title()));
+                continue;
+            }
             let meta = match &album {
                 Some(a) => ItemMeta {
                     date: date_only(a.release_date.as_deref()),
                     album_artist: a.artist.as_ref().map(|x| x.name.clone()).unwrap_or_default(),
+                    audio_only,
                     ..Default::default()
                 },
-                None => ItemMeta::default(),
+                None => ItemMeta { audio_only, ..Default::default() },
             };
             plans.push(Plan { media, rel, meta });
         }
@@ -718,7 +835,7 @@ impl Engine {
     }
 
     async fn do_artist(self: Arc<Self>, id: &str) -> Result<()> {
-        if self.videos_filter != "none" {
+        if matches!(self.videos_filter.as_str(), "allow" | "only") {
             let videos = self.api.artist_videos(id).await?;
             let template = self.cfg.templates.video().to_string();
             let mut plans = vec![];
@@ -951,6 +1068,15 @@ async fn ffmpeg_extract_flac(src: &Path) -> Result<PathBuf> {
     Ok(target)
 }
 
+/// Keep only the sound of a video (`.ts` → `.m4a`, AAC copied as is).
+async fn ffmpeg_extract_audio(src: &Path) -> Result<PathBuf> {
+    let target = src.with_extension("m4a");
+    let args = ["-y".as_ref(), "-i".as_ref(), src.as_os_str(), "-vn".as_ref(), "-c:a".as_ref(), "copy".as_ref(), target.as_os_str()];
+    run_ffmpeg(&args).await?;
+    let _ = tokio::fs::remove_file(src).await;
+    Ok(target)
+}
+
 async fn ffmpeg_remux_mp4(src: &Path) -> Result<PathBuf> {
     let target = src.with_extension("mp4");
     run_ffmpeg(&["-y".as_ref(), "-i".as_ref(), src.as_os_str(), "-c".as_ref(), "copy".as_ref(), target.as_os_str()]).await?;
@@ -974,6 +1100,45 @@ mod tests {
         std::fs::create_dir_all(dir.path().join("FooBar/Album")).unwrap();
         let p = resolve_existing_case(dir.path(), "foobar/album/01. x");
         assert_eq!(p, dir.path().join("FooBar/Album/01. x"));
+    }
+
+    #[tokio::test]
+    async fn video_sound_is_extracted() {
+        if ffmpeg_path().is_none() {
+            eprintln!("ffmpeg not found, skipping");
+            return;
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let ts = dir.path().join("clip.ts");
+        let gen = [
+            "-y",
+            "-f",
+            "lavfi",
+            "-i",
+            "testsrc=size=160x90:rate=10:duration=1",
+            "-f",
+            "lavfi",
+            "-i",
+            "sine=frequency=440:duration=1",
+            "-c:v",
+            "libx264",
+            "-c:a",
+            "aac",
+            "-f",
+            "mpegts",
+        ];
+        let mut args: Vec<&std::ffi::OsStr> = gen.iter().map(|s| s.as_ref()).collect();
+        args.push(ts.as_os_str());
+        run_ffmpeg(&args).await.unwrap();
+        let m4a = ffmpeg_extract_audio(&ts).await.unwrap();
+        assert!(!ts.exists());
+        use lofty::file::{AudioFile, TaggedFileExt};
+        let probe = lofty::read_from_path(&m4a).unwrap();
+        assert!(probe.properties().duration().as_millis() > 500);
+        assert_eq!(probe.file_type(), lofty::file::FileType::Mp4);
+        // Tagged like a song.
+        let meta = tags::TrackMeta { title: "Cupid".into(), artists: vec!["FIFTY FIFTY".into()], ..Default::default() };
+        tags::write_track_tags(&m4a, &meta).unwrap();
     }
 
     #[test]

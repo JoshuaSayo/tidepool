@@ -34,6 +34,14 @@ else 10 s, 30 s, 1, 2, 3 min) and carries on; the item-level retry is only a
 fallback after eight pauses on one request. Interrupted downloads resume, so
 finished tracks are never fetched twice.
 
+**Music videos as songs (`videos_filter = "audio"`).** A Tidepool-only value.
+For each video in a playlist or mix, look for its song on the video's album,
+then by searching "artist title" ([[song_match.rs]]): same artist, same title
+once "(Official MV)"-style words are dropped, never an instrumental, sped-up or
+remix unless the video is one. The song is downloaded like any other track;
+without a match the video's AAC sound is copied to `.m4a` with ffmpeg. Songs
+that would land on the same path are downloaded once.
+
 **Listen on 127.0.0.1 by default.** Safer on a work network. Use
 `--host 0.0.0.0` (and `ADMIN_PASSWORD`) to reach it from a phone.
 

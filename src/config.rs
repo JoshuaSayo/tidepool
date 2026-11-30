@@ -276,7 +276,8 @@ download_path = "{{MUSIC}}"
 scan_path = "{{MUSIC}}"
 # "none" albums only, "only" singles/EPs only, "include" both
 singles_filter = "none"
-# "none", "only" or "allow"
+# "none" skip videos, "only" videos only, "allow" both,
+# "audio" in playlists and mixes, download the song of each music video instead
 videos_filter = "none"
 update_mtime = false
 rewrite_metadata = false

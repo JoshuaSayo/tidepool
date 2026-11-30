@@ -67,6 +67,11 @@ track_quality = "max"          # falls back to the best quality each track has
 `{title}` includes the version (e.g. "Song (Live)"). Videos use
 `templates.video` when it is set.
 
+Music videos in playlists and mixes are skipped by default. With
+`videos_filter = "audio"` (under `[download]`) Tidepool downloads each video's
+song instead, in the same quality as the other tracks. When Tidal has no
+matching song, it keeps the video's sound as `.m4a` (needs ffmpeg).
+
 Everything else is set with Tidarr's environment variables. The easiest way on
 Windows is a text file named `.env` in `tidepool-data`:
 

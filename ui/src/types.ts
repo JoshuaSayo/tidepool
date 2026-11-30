@@ -275,7 +275,7 @@ export type ConfigTiddleType = {
     scan_path?: string;
     threads_count?: number;
     singles_filter?: string; // "none" | "only" | "include"
-    videos_filter?: string; // "none" | "only" | "allow"
+    videos_filter?: string; // "none" | "only" | "allow" | "audio" (Tidepool)
     atmos_filter?: AtmosFilterType; // "none" | "only" | "allow"
     update_mtime?: boolean;
     rewrite_metadata?: boolean;

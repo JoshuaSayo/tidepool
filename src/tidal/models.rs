@@ -139,6 +139,13 @@ pub struct Page<T> {
     pub items: Vec<T>,
 }
 
+/// `GET /search?types=TRACKS`
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(default)]
+pub struct SearchResult {
+    pub tracks: Page<Track>,
+}
+
 impl<T> Default for Page<T> {
     fn default() -> Self {
         Self { limit: 0, total_number_of_items: 0, items: Vec::new() }

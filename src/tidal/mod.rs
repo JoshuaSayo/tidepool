@@ -251,6 +251,15 @@ impl TidalApi {
     pub async fn album_review(&self, id: &str) -> Result<AlbumReview> {
         self.get(&format!("albums/{id}/review"), &self.cc().await).await
     }
+    pub async fn album_items(&self, id: &str) -> Result<Vec<RawItem>> {
+        self.paged(&format!("albums/{id}/items"), &[]).await
+    }
+    pub async fn search_tracks(&self, query: &str, limit: u32) -> Result<Vec<Track>> {
+        let mut params = self.cc().await;
+        params.extend([("query", query.to_string()), ("limit", limit.to_string()), ("types", "TRACKS".to_string())]);
+        let res: SearchResult = self.get("search", &params).await?;
+        Ok(res.tracks.items)
+    }
     pub async fn playlist_items(&self, uuid: &str) -> Result<Vec<RawItem>> {
         self.paged(&format!("playlists/{uuid}/items"), &[]).await
     }
