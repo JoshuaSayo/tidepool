@@ -136,7 +136,8 @@ fn item_fields(item: &Media, quality: &str) -> HashMap<&'static str, Val> {
     m.insert("bpm", Val::Int(bpm));
     m.insert("isrc", Val::Str(isrc));
     m.insert("quality", Val::Str(quality.to_string()));
-    m.insert("artist", Val::Str(artist.as_ref().map(|a| a.name.clone()).unwrap_or_default()));
+    let artist = crate::tidal::models::main_artist(artist, artists);
+    m.insert("artist", Val::Str(artist.map(|a| a.name.clone()).unwrap_or_default()));
     m.insert("artists", Val::Str(main.join("; ")));
     m.insert("features", Val::Str(feat.join("; ")));
     m.insert("artists_with_features", Val::Str(all.join("; ")));
@@ -483,6 +484,22 @@ mod tests {
         assert_eq!(format_str("{album.master:[MAX] }x", &ctx).unwrap(), "[MAX] x");
         assert_eq!(format_str("{item.number:>3}", &ctx).unwrap(), "  3");
         assert_eq!(format_str("{{literal}}", &ctx).unwrap(), "{literal}");
+    }
+
+    #[test]
+    fn search_results_still_get_an_artist_folder() {
+        // Tidal's search leaves out `artist`: songs found that way must not land in "_".
+        let track = Track {
+            title: "Misery Business".into(),
+            artists: vec![
+                ArtistRef { id: 3, name: "Guest".into(), kind: Some("FEATURED".into()), picture: None },
+                ArtistRef { id: 1, name: "Paramore".into(), kind: Some("MAIN".into()), picture: None },
+            ],
+            ..Default::default()
+        };
+        let item = Media::Track(Box::new(track));
+        let ctx = Context::new().with_item(&item, "MAX");
+        assert_eq!(format_path("{item.artist}/{item.title_version}", &ctx).unwrap(), "Paramore/Misery Business");
     }
 
     #[test]

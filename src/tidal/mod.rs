@@ -258,7 +258,13 @@ impl TidalApi {
         let mut params = self.cc().await;
         params.extend([("query", query.to_string()), ("limit", limit.to_string()), ("types", "TRACKS".to_string())]);
         let res: SearchResult = self.get("search", &params).await?;
-        Ok(res.tracks.items)
+        let mut tracks = res.tracks.items;
+        for t in &mut tracks {
+            if t.artist.is_none() {
+                t.artist = models::main_artist(&None, &t.artists).cloned();
+            }
+        }
+        Ok(tracks)
     }
     pub async fn playlist_items(&self, uuid: &str) -> Result<Vec<RawItem>> {
         self.paged(&format!("playlists/{uuid}/items"), &[]).await

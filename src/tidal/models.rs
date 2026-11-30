@@ -20,6 +20,16 @@ impl ArtistRef {
     }
 }
 
+/// The track's main artist. Search results carry only `artists`, not `artist`:
+/// fall back to the first main artist, else the first one listed.
+pub fn main_artist<'a>(artist: &'a Option<ArtistRef>, artists: &'a [ArtistRef]) -> Option<&'a ArtistRef> {
+    artist
+        .as_ref()
+        .filter(|a| !a.name.trim().is_empty())
+        .or_else(|| artists.iter().find(|a| a.kind.as_deref() == Some("MAIN")))
+        .or_else(|| artists.first())
+}
+
 #[derive(Debug, Clone, Default, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct MediaMetadata {
