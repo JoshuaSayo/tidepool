@@ -3,8 +3,8 @@ import styled from "@emotion/styled";
 import { Cancel, Replay, Terminal } from "@mui/icons-material";
 import TerminalIcon from "@mui/icons-material/Terminal";
 import { Box, Button, Dialog, DialogActions, DialogTitle } from "@mui/material";
-import Ansi from "ansi-to-react";
 import { useProcessingProvider } from "src/provider/ProcessingProvider";
+import { ConsoleLog } from "src/tidepool/ConsoleLog";
 import { ProcessingItemType } from "src/types";
 
 import { useItemOutput } from "../../hooks/useItemOutput";
@@ -52,6 +52,8 @@ export const DialogTerminal = ({ item }: { item: ProcessingItemType }) => {
         aria-describedby="alert-dialog-description"
         style={{ zIndex: 9999 }}
         maxWidth="md"
+        fullWidth
+        slotProps={{ paper: { sx: { height: "min(80vh, 760px)" } } }}
       >
         <DialogTitle id="alert-dialog-title">
           <Box
@@ -65,11 +67,7 @@ export const DialogTerminal = ({ item }: { item: ProcessingItemType }) => {
             Console output
           </Box>
         </DialogTitle>
-        <Pre style={{ maxWidth: "800px", width: "800px", height: "420px" }}>
-          <Ansi linkify={false} useClasses={false}>
-            {output}
-          </Ansi>
-        </Pre>
+        <ConsoleLog output={output} />
         <DialogActions>
           <Box
             sx={{
@@ -125,30 +123,6 @@ export const DialogTerminal = ({ item }: { item: ProcessingItemType }) => {
     </div>
   );
 };
-
-const Pre = styled.pre`
-  display: flex;
-  flex-direction: column-reverse;
-  background-color: #272822;
-  color: #f8f8f2;
-  font-size: 0.68rem;
-  margin: 0;
-  padding: 0.5rem;
-  overflow: auto;
-  font-family: "Consolas", "Monaco", "Courier New", monospace;
-
-  span[style*="color: rgb(187, 0, 0)"] {
-    color: #f92672 !important;
-  }
-
-  span[style*="color: rgb(0, 187, 0)"] {
-    color: #a6e22e !important;
-  }
-
-  span[style*="color: rgb(0, 0, 187)"] {
-    color: #66d9ef !important;
-  }
-`;
 
 const TerminalButton = styled(Button)`
   min-width: 0;

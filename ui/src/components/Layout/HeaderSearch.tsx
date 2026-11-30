@@ -1,6 +1,5 @@
 import { Link } from "react-router-dom";
 import styled from "@emotion/styled";
-import AlbumIcon from "@mui/icons-material/Album";
 import {
   Box,
   Stack,
@@ -10,6 +9,7 @@ import {
 } from "@mui/material";
 import { useAuth } from "src/provider/AuthProvider";
 import { useConfigProvider } from "src/provider/ConfigProvider";
+import { TidepoolLogo } from "src/tidepool/Logo";
 import { QualityType } from "src/types";
 
 import AtmosFilterButton from "../Buttons/AtmosFilterButton";
@@ -73,7 +73,7 @@ export const HeaderSearch = () => {
             >
               <Link to="/" style={{ textDecoration: "none" }}>
                 <Title data-testid="logo">
-                  <AlbumIcon />
+                  <TidepoolLogo />
                   <span>Tidepool</span>
                 </Title>
               </Link>

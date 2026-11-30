@@ -48,6 +48,13 @@ playlists still point to). Tidepool searches for the same recording (ISRC),
 else the same artist and title within 5 s, on a release Tidal streams, and
 downloads that ([[song_match.rs]] `same_song`).
 
+**Tidepool's look lives in `ui/src/tidepool/`.** The theme, logo, console,
+queue progress line, download settings form and extras (paste a Tidal link,
+desktop notifications) are Tidepool-only files. Tidarr's files get one-line
+hooks (an import and a component), so the daily upstream UI merge rarely
+conflicts. Tidarr's Umami analytics script was removed from `index.html`:
+Tidepool sends nothing anywhere but Tidal.
+
 **Listen on 127.0.0.1 by default.** Safer on a work network. Use
 `--host 0.0.0.0` (and `ADMIN_PASSWORD`) to reach it from a phone.
 

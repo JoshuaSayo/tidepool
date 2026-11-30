@@ -1,10 +1,11 @@
 import { ReactNode, useEffect, useState } from "react";
 import styled from "@emotion/styled";
-import AlbumIcon from "@mui/icons-material/Album";
 import { AppBar, CircularProgress } from "@mui/material";
 import { HistoryProvider } from "src/provider/HistoryProvider";
 import { SearchProvider } from "src/provider/SearchProvider";
 import { SyncProvider } from "src/provider/SyncProvider";
+import { TidepoolExtras } from "src/tidepool/Extras";
+import { TidepoolLogo } from "src/tidepool/Logo";
 
 import { useConfigProvider } from "../provider/ConfigProvider";
 import { ProcessingProvider } from "../provider/ProcessingProvider";
@@ -50,6 +51,7 @@ function MainLayout({ children }: { children: ReactNode }) {
           <HistoryProvider>
             <ProcessingProvider>
               <DocumentTitle />
+              <TidepoolExtras />
               <SyncProvider>
                 <Content>
                   <AppBar id="app-bar" position="sticky">
@@ -58,7 +60,7 @@ function MainLayout({ children }: { children: ReactNode }) {
                   {!appLoaded || !config ? (
                     <Loader>
                       <Title>
-                        <AlbumIcon />
+                        <TidepoolLogo size={36} />
                         Tidepool
                       </Title>
                       <CircularProgress />

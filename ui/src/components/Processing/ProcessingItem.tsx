@@ -17,6 +17,7 @@ import {
   Tooltip,
 } from "@mui/material";
 import { useProcessingProvider } from "src/provider/ProcessingProvider";
+import { QueueProgress } from "src/tidepool/QueueProgress";
 import { ProcessingItemType } from "src/types";
 
 import { DialogTerminal } from "../Dialog/DialogTerminal";
@@ -122,6 +123,7 @@ export const ProcessingItem = ({ item }: { item: ProcessingItemType }) => {
         ) : (
           item.title
         )}
+        <QueueProgress item={item} isPaused={isPaused} />
       </TableCell>
       <TableCell>{item.artist}</TableCell>
       <TableCell scope="row">{item.type}</TableCell>

@@ -47,7 +47,7 @@ export const Parameters = () => {
   const getInitialTab = () => {
     const hash = location.hash.replace("#", "");
     const index = tabHashes.indexOf(hash);
-    return index >= 0 ? index : 0;
+    return index >= 0 ? index : tabHashes.indexOf("tidal");
   };
 
   const [currentTab, setCurrentTab] = React.useState(getInitialTab());
@@ -91,7 +91,7 @@ export const Parameters = () => {
           >
             <Tab label={<CustomTab label="Updates" icon={<Update />} />} />
             <Tab label={<CustomTab label="Env vars" icon={<List />} />} />
-            <Tab label={<CustomTab label="Tidal" icon={<Headphones />} />} />
+            <Tab label={<CustomTab label="Downloads" icon={<Headphones />} />} />
             <Tab label={<CustomTab label="Custom CSS" icon={<Palette />} />} />
             <Tab label={<CustomTab label="Security" icon={<Lock />} />} />
             <Tab label={<CustomTab label="Docs" icon={<Description />} />} />

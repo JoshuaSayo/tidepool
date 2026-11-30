@@ -1,7 +1,7 @@
 import ReactDOM from "react-dom/client";
 import { BrowserRouter, Outlet, Route, Routes } from "react-router-dom";
 import { ThemeProvider } from "@emotion/react";
-import { createTheme, CssBaseline } from "@mui/material";
+import { CssBaseline } from "@mui/material";
 
 import { BASE_PATH } from "./contants";
 import MainLayout from "./components/MainLayout";
@@ -22,23 +22,10 @@ import { AuthProvider } from "./provider/AuthProvider";
 import { ConfigProvider } from "./provider/ConfigProvider";
 import { PlayerProvider } from "./provider/PlayerProvider";
 
-import "./index.css";
+import { tidepoolTheme as darkTheme } from "./tidepool/theme";
 
-const darkTheme = createTheme({
-  palette: {
-    mode: "dark",
-  },
-  typography: {
-    h1: {
-      fontSize: 32,
-      fontWeight: "bold",
-    },
-    h2: {
-      fontSize: 24,
-      fontWeight: "bold",
-    },
-  },
-});
+import "./index.css";
+import "./tidepool/tidepool.css";
 
 function DefaultLayout() {
   return (

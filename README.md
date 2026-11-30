@@ -12,6 +12,8 @@ It uses Tidarr's interface, so if you know Tidarr you know Tidepool.
 - Download queue with live progress, retries and rate-limit handling
 - Watch playlists and mixes: new tracks are downloaded every night
 - `.m3u` playlists, custom file name templates (same `config.toml` as tiddl)
+- Download settings as a simple form; paste a Tidal link anywhere to open it
+- Readable download console, desktop notifications when downloads finish
 - Optional password, API key for other apps, custom CSS, custom scripts
 - About 7 MB, a few MB of memory when idle
 
