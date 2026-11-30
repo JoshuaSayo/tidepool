@@ -130,6 +130,9 @@ impl Engine {
             cfg.download.videos_filter.clone()
         };
         let atmos_filter = job.atmos_filter.clone().unwrap_or_else(|| cfg.download.atmos_filter.clone());
+        // Rate-limit pauses show in this download's console.
+        let r = reporter.clone();
+        let api = api.with_notice(Arc::new(move |line| r.log(line)));
         Self { api, http, cfg, reporter, job, videos_filter, atmos_filter, counters: Counters::default() }
     }
 

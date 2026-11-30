@@ -27,6 +27,13 @@ playlist; Tidepool reads mix items itself.
 that have an Atmos mix; Tidepool requests `immersiveaudio=false` and downloads
 them in stereo.
 
+**Rate limits pause, they don't fail.** tiddl gave up on a track when Tidal
+answered HTTP 429, and Tidarr retried the whole item two minutes later.
+Tidepool's Tidal client pauses every request together (Tidal's `Retry-After`,
+else 10 s, 30 s, 1, 2, 3 min) and carries on; the item-level retry is only a
+fallback after eight pauses on one request. Interrupted downloads resume, so
+finished tracks are never fetched twice.
+
 **Listen on 127.0.0.1 by default.** Safer on a work network. Use
 `--host 0.0.0.0` (and `ADMIN_PASSWORD`) to reach it from a phone.
 

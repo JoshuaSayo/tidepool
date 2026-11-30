@@ -8,6 +8,7 @@ use std::time::Duration;
 use anyhow::{anyhow, Result};
 use serde::de::DeserializeOwned;
 use serde_json::Value;
+use tokio::time::Instant;
 
 use crate::auth::AuthStore;
 use models::*;
@@ -15,6 +16,12 @@ use models::*;
 pub const API_URL: &str = "https://api.tidal.com/v1";
 const PAGE_LIMIT: u32 = 100;
 const MAX_RETRIES: u32 = 5;
+/// How many times one request waits out a rate limit before giving up.
+const RATE_LIMIT_TRIES: u32 = 8;
+/// Pauses after HTTP 429 when Tidal doesn't say how long to wait: each new
+/// rate limit within [`STRIKE_MEMORY`] waits longer.
+const RATE_LIMIT_WAITS: [u64; 5] = [10, 30, 60, 120, 180];
+const STRIKE_MEMORY: Duration = Duration::from_secs(10 * 60);
 
 #[derive(Debug, thiserror::Error)]
 pub enum ApiError {
@@ -32,15 +39,89 @@ impl ApiError {
     }
 }
 
+/// Shared by every copy of the client: after an HTTP 429 all requests wait
+/// together instead of each one failing.
+#[derive(Default)]
+struct Throttle {
+    until: Option<Instant>,
+    strikes: u32,
+    last_hit: Option<Instant>,
+}
+
+impl Throttle {
+    /// Start a pause after a 429, unless one is already running (the request
+    /// was sent before it began). Returns the new pause.
+    fn hit(&mut self, now: Instant, retry_after: Option<Duration>) -> Option<Duration> {
+        if self.until.is_some_and(|u| u > now) {
+            return None;
+        }
+        if self.last_hit.is_none_or(|h| now.duration_since(h) > STRIKE_MEMORY) {
+            self.strikes = 0;
+        }
+        let step = RATE_LIMIT_WAITS[(self.strikes as usize).min(RATE_LIMIT_WAITS.len() - 1)];
+        let wait = retry_after.unwrap_or(Duration::from_secs(step));
+        self.strikes += 1;
+        self.last_hit = Some(now);
+        self.until = Some(now + wait);
+        Some(wait)
+    }
+}
+
+/// `Retry-After` in seconds, if Tidal sends it.
+fn retry_after(res: &reqwest::Response) -> Option<Duration> {
+    let secs: u64 = res.headers().get(reqwest::header::RETRY_AFTER)?.to_str().ok()?.trim().parse().ok()?;
+    Some(Duration::from_secs(secs.clamp(1, 600)))
+}
+
+fn human_secs(d: Duration) -> String {
+    match d.as_secs() {
+        s if s < 60 => format!("{s} s"),
+        s if s % 60 == 0 => format!("{} min", s / 60),
+        s => format!("{} min {} s", s / 60, s % 60),
+    }
+}
+
+/// Where the client says it is waiting for Tidal (a download's console).
+pub type Notice = Arc<dyn Fn(String) + Send + Sync>;
+
 #[derive(Clone)]
 pub struct TidalApi {
     pub http: reqwest::Client,
     pub auth: Arc<AuthStore>,
+    base: String,
+    throttle: Arc<std::sync::Mutex<Throttle>>,
+    notice: Option<Notice>,
 }
 
 impl TidalApi {
     pub fn new(http: reqwest::Client, auth: Arc<AuthStore>) -> Self {
-        Self { http, auth }
+        Self { http, auth, base: API_URL.into(), throttle: Default::default(), notice: None }
+    }
+
+    /// The same client (same rate-limit pauses) reporting waits to `notice`.
+    pub fn with_notice(&self, notice: Notice) -> Self {
+        Self { notice: Some(notice), ..self.clone() }
+    }
+
+    /// Wait while a rate-limit pause is running.
+    async fn wait_turn(&self) {
+        loop {
+            let until = self.throttle.lock().unwrap_or_else(|e| e.into_inner()).until;
+            match until {
+                Some(u) if u > Instant::now() => tokio::time::sleep_until(u).await,
+                _ => return,
+            }
+        }
+    }
+
+    fn rate_limited(&self, endpoint: &str, retry_after: Option<Duration>) {
+        let wait = self.throttle.lock().unwrap_or_else(|e| e.into_inner()).hit(Instant::now(), retry_after);
+        if let Some(w) = wait {
+            tracing::warn!("Tidal rate limit on {endpoint}: pausing requests for {}s", w.as_secs());
+            if let Some(n) = &self.notice {
+                n(format!("⏳ Tidal asked Tidepool to slow down. Waiting {} before continuing...", human_secs(w)));
+            }
+        }
     }
 
     async fn country(&self) -> String {
@@ -60,12 +141,14 @@ impl TidalApi {
     pub async fn get_value(&self, endpoint: &str, params: &[(&str, String)]) -> Result<Value> {
         let mut refreshed = false;
         let mut attempt = 0;
+        let mut rate_tries = 0;
         loop {
+            self.wait_turn().await;
             attempt += 1;
             let token = self.auth.get().await.token.unwrap_or_default();
             let res = self
                 .http
-                .get(format!("{API_URL}/{endpoint}"))
+                .get(format!("{}/{endpoint}", self.base))
                 .bearer_auth(&token)
                 .header("Accept", "application/json")
                 .query(params)
@@ -88,7 +171,13 @@ impl TidalApi {
                 continue;
             }
             if status == 429 {
-                return Err(ApiError::RateLimited.into());
+                rate_tries += 1;
+                if rate_tries >= RATE_LIMIT_TRIES {
+                    return Err(ApiError::RateLimited.into());
+                }
+                attempt -= 1;
+                self.rate_limited(endpoint, retry_after(&res));
+                continue;
             }
             let body = match res.text().await {
                 Ok(b) => b,
@@ -210,5 +299,75 @@ impl TidalApi {
             &[("videoquality", quality.to_string()), ("playbackmode", "STREAM".into()), ("assetpresentation", "FULL".into())],
         )
         .await
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::atomic::{AtomicU32, Ordering};
+
+    #[test]
+    fn rate_limit_pauses_grow_and_reset() {
+        let mut t = Throttle::default();
+        let start = Instant::now();
+        assert_eq!(t.hit(start, None), Some(Duration::from_secs(10)));
+        // Requests already in flight when the pause began don't extend it.
+        assert_eq!(t.hit(start + Duration::from_secs(5), None), None);
+        let later = start + Duration::from_secs(11);
+        assert_eq!(t.hit(later, None), Some(Duration::from_secs(30)));
+        assert_eq!(t.hit(later + Duration::from_secs(31), Some(Duration::from_secs(7))), Some(Duration::from_secs(7)));
+        // A rate limit long after the last one starts again from the shortest pause.
+        assert_eq!(t.hit(later + STRIKE_MEMORY + Duration::from_secs(60), None), Some(Duration::from_secs(10)));
+    }
+
+    #[test]
+    fn human_durations() {
+        assert_eq!(human_secs(Duration::from_secs(30)), "30 s");
+        assert_eq!(human_secs(Duration::from_secs(120)), "2 min");
+        assert_eq!(human_secs(Duration::from_secs(90)), "1 min 30 s");
+    }
+
+    /// Tidal answers 429 to the first three requests: all of them wait for one
+    /// shared pause and then succeed, and the console hears about it once.
+    #[tokio::test]
+    async fn requests_wait_out_a_rate_limit() {
+        let hits = Arc::new(AtomicU32::new(0));
+        let h = hits.clone();
+        let app = axum::Router::new().route(
+            "/v1/{*rest}",
+            axum::routing::get(move || {
+                let h = h.clone();
+                async move {
+                    if h.fetch_add(1, Ordering::SeqCst) < 3 {
+                        (axum::http::StatusCode::TOO_MANY_REQUESTS, [("retry-after", "1")], "{}".to_string())
+                    } else {
+                        (axum::http::StatusCode::OK, [("retry-after", "0")], r#"{"ok":true}"#.to_string())
+                    }
+                }
+            }),
+        );
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+
+        let _ = rustls::crypto::ring::default_provider().install_default();
+        let dir = tempfile::tempdir().unwrap();
+        let http = reqwest::Client::new();
+        let auth = AuthStore::load(dir.path().join("auth.json"), http.clone());
+        let notices = Arc::new(std::sync::Mutex::new(Vec::<String>::new()));
+        let n = notices.clone();
+        let mut api = TidalApi::new(http, auth).with_notice(Arc::new(move |l| n.lock().unwrap().push(l)));
+        api.base = format!("http://{addr}/v1");
+
+        let started = Instant::now();
+        let (a, b, c) = tokio::join!(api.get_value("tracks/1", &[]), api.get_value("tracks/2", &[]), api.get_value("tracks/3", &[]));
+        for r in [a, b, c] {
+            assert_eq!(r.unwrap()["ok"], true);
+        }
+        assert!(started.elapsed() >= Duration::from_millis(900));
+        let notices = notices.lock().unwrap();
+        assert_eq!(notices.len(), 1, "{notices:?}");
+        assert!(notices[0].contains("Waiting 1 s"), "{}", notices[0]);
     }
 }
