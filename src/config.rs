@@ -250,6 +250,7 @@ pub fn default_config_toml() -> String {
 const DEFAULT_CONFIG_TEMPLATE: &str = r#"# Tidepool download settings, in tiddl's `config.toml` format.
 # All options: https://github.com/oskvr37/tiddl/blob/main/docs/config.example.toml
 # Path templating: https://github.com/oskvr37/tiddl/blob/main/docs/templating.md
+# Short names from older tiddl versions work too, e.g. default = "{artist}/{title}"
 
 enable_cache = true
 debug = false

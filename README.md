@@ -53,7 +53,19 @@ into your library when complete.
 
 File naming, quality, cover and playlist options live in
 `tidepool-data/.tiddl/config.toml`, editable from the UI. The format is
-[tiddl's](https://github.com/oskvr37/tiddl/tree/main/docs).
+[tiddl's](https://github.com/oskvr37/tiddl/tree/main/docs). For example, to
+save every download as `Artist/Title` in the best quality available:
+
+```toml
+[templates]
+default = "{artist}/{title}"   # older tiddl short names work, as do {item.artist}/{item.title_version}
+
+[download]
+track_quality = "max"          # falls back to the best quality each track has
+```
+
+`{title}` includes the version (e.g. "Song (Live)"). Videos use
+`templates.video` when it is set.
 
 Everything else is set with Tidarr's environment variables. The easiest way on
 Windows is a text file named `.env` in `tidepool-data`:

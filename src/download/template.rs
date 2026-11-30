@@ -216,8 +216,19 @@ fn format_field(field: &str, ctx: &Context) -> Result<String, TemplateError> {
         None => (field, ""),
     };
     let mut parts = name.splitn(2, '.');
-    let root = parts.next().unwrap_or("").trim();
-    let attr = parts.next();
+    let mut root = parts.next().unwrap_or("").trim();
+    let mut attr = parts.next();
+    let mut spec = spec;
+    // `{album}` alone is an object in current tiddl, but the album title in older versions.
+    if attr.is_none() && !matches!(ctx.entries.get(root), Some(Entry::Value(_))) {
+        if let Some((r, a, default_spec)) = legacy_alias(root) {
+            root = r;
+            attr = Some(a);
+            if spec.is_empty() {
+                spec = default_spec;
+            }
+        }
+    }
     let entry = ctx.entries.get(root).ok_or_else(|| TemplateError(format!("Unknown template field '{root}'")))?;
     let val = match (entry, attr) {
         (Entry::Value(v), None) => v,
@@ -229,6 +240,35 @@ fn format_field(field: &str, ctx: &Context) -> Result<String, TemplateError> {
         (Entry::Value(_), Some(a)) => return Err(TemplateError(format!("'{root}' has no attribute '{a}'"))),
     };
     format_val(val, spec)
+}
+
+/// Short names from older tiddl versions (`{artist}/{title}`), mapped to the
+/// current fields. `{title}` includes the version, e.g. "Song (Live)", so two
+/// versions of a song don't end up as the same file.
+fn legacy_alias(name: &str) -> Option<(&'static str, &'static str, &'static str)> {
+    Some(match name {
+        "id" => ("item", "id", ""),
+        "title" => ("item", "title_version", ""),
+        "version" => ("item", "version", ""),
+        "artist" => ("item", "artist", ""),
+        "artists" => ("item", "artists", ""),
+        "features" => ("item", "features", ""),
+        "artists_with_features" => ("item", "artists_with_features", ""),
+        "number" => ("item", "number", ""),
+        "disc" => ("item", "volume", ""),
+        "bpm" => ("item", "bpm", ""),
+        "isrc" => ("item", "isrc", ""),
+        "quality" => ("item", "quality", ""),
+        "explicit" => ("item", "explicit", ""),
+        "album" => ("album", "title", ""),
+        "album_id" => ("album", "id", ""),
+        "album_artist" => ("album", "artist", ""),
+        "date" | "released" => ("album", "date", "%Y-%m-%d"),
+        "year" => ("album", "date", "%Y"),
+        "playlist" => ("playlist", "title", ""),
+        "playlist_number" => ("playlist", "index", ""),
+        _ => return None,
+    })
 }
 
 fn format_val(val: &Val, spec: &str) -> Result<String, TemplateError> {
@@ -450,6 +490,21 @@ mod tests {
         let (item, _) = sample();
         let ctx = Context::new().with_item(&item, "HIGH");
         assert!(format_path("{playlist.title}/{item.title}", &ctx).is_err());
+        assert!(format_path("{nope}", &ctx).is_err());
+    }
+
+    #[test]
+    fn old_tiddl_short_names() {
+        let (item, album) = sample();
+        let ctx = Context::new().with_item(&item, "MAX").with_album(Some(&album), "MAX");
+        assert_eq!(format_path("{artist}/{title}", &ctx).unwrap(), "Main/Song (Live)");
+        assert_eq!(
+            format_path("{album_artist}/{year} - {album}/{number:02d}. {title}", &ctx).unwrap(),
+            "Main/2019 - Record Part 1/03. Song (Live)"
+        );
+        assert_eq!(format_str("{date}", &ctx).unwrap(), "2019-05-24");
+        // A real field of the same name still wins, and unknown names still fail.
+        assert_eq!(format_str("{now:%Y}", &ctx).unwrap().len(), 4);
         assert!(format_path("{nope}", &ctx).is_err());
     }
 
