@@ -58,3 +58,10 @@ jobs:
         if: runner.os == 'Linux'
       - run: cargo test
       - run: cargo build --release
+      - name: Upload the Windows build (try a PR before merging)
+        if: runner.os == 'Windows'
+        uses: actions/upload-artifact@v7
+        with:
+          name: tidepool-windows-x64
+          path: target/release/tidepool.exe
+          retention-days: 14
