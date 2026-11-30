@@ -1,0 +1,114 @@
+# Follows Tidarr and tiddl. See vault/Upstream sync.md.
+#
+# Optional settings (repository Settings > Secrets and variables > Actions):
+# - secret UPSTREAM_BOT_TOKEN: a fine-grained token with contents + pull
+#   requests write. Without it the PR is opened with the built-in token, and
+#   GitHub does not run CI on it until you push to it or re-run checks.
+# - variable ENABLE_CLAUDE_PORTING=true and secret ANTHROPIC_API_KEY: Claude
+#   drafts a PR for each new "Port ..." issue.
+# Also enable Settings > Actions > General > "Allow GitHub Actions to create
+# and approve pull requests".
+name: Upstream sync
+
+on:
+  schedule:
+    - cron: '17 6 * * *'
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: 'Tidarr ref to sync the UI to (default: latest release)'
+        required: false
+
+permissions:
+  contents: write
+  pull-requests: write
+  issues: write
+
+concurrency:
+  group: upstream-sync
+  cancel-in-progress: false
+
+jobs:
+  watch:
+    runs-on: ubuntu-latest
+    outputs:
+      backend_issues: ${{ steps.watch.outputs.backend_issues }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          token: ${{ secrets.UPSTREAM_BOT_TOKEN || github.token }}
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - id: watch
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: python scripts/upstream_watch.py ${{ inputs.ref && format('--ref {0}', inputs.ref) || '' }}
+
+      - if: steps.watch.outputs.ui_changed == 'true'
+        uses: pnpm/action-setup@v6
+        with:
+          package_json_file: ui/package.json
+      - if: steps.watch.outputs.ui_changed == 'true'
+        uses: actions/setup-node@v7
+        with:
+          node-version: '22.x'
+      - name: Refresh lockfile and check the UI builds
+        if: steps.watch.outputs.ui_changed == 'true'
+        id: build
+        working-directory: ui
+        continue-on-error: true
+        run: pnpm install --no-frozen-lockfile && pnpm build
+
+      - name: Open or update the pull request
+        if: steps.watch.outputs.ui_changed == 'true'
+        env:
+          GH_TOKEN: ${{ secrets.UPSTREAM_BOT_TOKEN || github.token }}
+          VERSION: ${{ steps.watch.outputs.ui_version }}
+          BUILD: ${{ steps.build.outcome }}
+        run: |
+          branch="upstream/tidarr-ui-${VERSION//[^A-Za-z0-9._-]/-}"
+          body=.cache/upstream/ui-pr.md
+          if [ "$BUILD" != "success" ]; then
+            printf '\n\n> ❌ The UI did not build after the merge. See the workflow log.\n' >> "$body"
+          fi
+          git config user.name "tidepool-upstream-bot"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git checkout -B "$branch"
+          git add -A ui upstream.lock
+          git commit -m "Sync web UI with Tidarr $VERSION"
+          git push --force origin "$branch"
+          if [ -z "$(gh pr list --head "$branch" --state open --json number --jq '.[].number')" ]; then
+            gh pr create --head "$branch" --base main --title "Sync web UI with Tidarr $VERSION" --body-file "$body" --label upstream-sync \
+              || gh pr create --head "$branch" --base main --title "Sync web UI with Tidarr $VERSION" --body-file "$body"
+          fi
+
+  port:
+    needs: watch
+    if: vars.ENABLE_CLAUDE_PORTING == 'true' && needs.watch.outputs.backend_issues != '[]' && needs.watch.outputs.backend_issues != ''
+    runs-on: ubuntu-latest
+    strategy:
+      max-parallel: 1
+      matrix:
+        issue: ${{ fromJSON(needs.watch.outputs.backend_issues) }}
+    permissions:
+      contents: write
+      pull-requests: write
+      issues: write
+      id-token: write
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: anthropics/claude-code-action@v1
+        with:
+          anthropic_api_key: ${{ secrets.ANTHROPIC_API_KEY }}
+          github_token: ${{ github.token }}
+          prompt: |
+            Read issue #${{ matrix.issue }} in ${{ github.repository }}. It lists upstream
+            changes (Tidarr server or tiddl) that Tidepool, a Rust port, may need.
+            Use vault/Port map.md and vault/Architecture.md to find the matching Rust code.
+            Port the changes that affect behaviour Tidepool already implements; skip
+            features listed as not ported, and say so. Keep the Tidarr API compatible.
+            Run `cargo test`. Update upstream.lock as the issue says. Open a draft pull
+            request that references the issue, and comment on the issue with a summary.
+          claude_args: --max-turns 60

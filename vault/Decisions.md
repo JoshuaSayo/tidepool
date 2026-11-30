@@ -1,0 +1,33 @@
+---
+tags: [tidepool, decisions]
+---
+# Decisions
+
+**One Rust binary instead of Docker.** The target is a Windows work laptop
+where Docker is too heavy. Tidepool idles at a few MB of RAM and needs no
+install: unzip and run.
+
+**Reuse Tidarr's React UI, rebranded.** Rewriting the UI would take weeks and
+drift from upstream. The UI is built in CI and embedded in the binary, so Node
+is not needed on the laptop. The server speaks Tidarr's API, so the UI works
+unchanged apart from branding.
+
+**Port tiddl to Rust instead of shipping Python.** Shipping Python + tiddl on
+Windows is fragile. The port keeps tiddl's `config.toml`, `auth.json` and file
+name templates, so existing setups carry over.
+
+**Extract FLAC from MP4 natively.** Hi-res Tidal streams are FLAC inside
+fragmented MP4. Tidepool rebuilds a plain `.flac` itself (tested bit-exact
+against ffmpeg), so ffmpeg is only needed for music videos.
+
+**Mixes are read directly.** Tidarr turned a mix into a temporary Tidal
+playlist; Tidepool reads mix items itself.
+
+**Listen on 127.0.0.1 by default.** Safer on a work network. Use
+`--host 0.0.0.0` (and `ADMIN_PASSWORD`) to reach it from a phone.
+
+**Tokens never leave the server.** `/api/settings` returns the Tidal user id
+and country only, not the access or refresh token (Tidarr sends them).
+
+**Left out for now:** beets, ReplayGain, Lidarr, Plex/Jellyfin/Navidrome,
+notifications, OIDC, download batches. See [[Port map]].
