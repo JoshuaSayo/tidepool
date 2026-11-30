@@ -400,7 +400,11 @@ impl Engine {
     /// Returns (path, was_downloaded) or None when skipped.
     async fn download_track(&self, t: &Track, rel: &str) -> Result<Option<(PathBuf, bool)>> {
         if !t.allow_streaming {
-            self.log(format!("🚫 Can't stream {} ({})", t.title, t.id));
+            let artist = crate::tidal::models::main_artist(&t.artist, &t.artists).map(|a| a.name.as_str()).unwrap_or("?");
+            self.log(format!(
+                "🚫 Can't stream '{}' by {artist}: Tidal doesn't play it for your account or country (greyed out in Tidal's apps). Track {}",
+                t.title, t.id
+            ));
             return Ok(None);
         }
         if let Some(p) = self.finished_earlier(rel, &[".flac", ".m4a"]).await {
@@ -467,7 +471,11 @@ impl Engine {
 
     async fn download_video(&self, v: &Video, rel: &str, audio_only: bool) -> Result<Option<(PathBuf, bool)>> {
         if !v.allow_streaming {
-            self.log(format!("🚫 Can't stream {} ({})", v.title, v.id));
+            let artist = crate::tidal::models::main_artist(&v.artist, &v.artists).map(|a| a.name.as_str()).unwrap_or("?");
+            self.log(format!(
+                "🚫 Can't stream the video '{}' by {artist}: Tidal doesn't play it for your account or country. Video {}",
+                v.title, v.id
+            ));
             return Ok(None);
         }
         if audio_only {
@@ -581,7 +589,10 @@ impl Engine {
                     ));
                     r.clone()
                 }
-                None => t,
+                None => {
+                    self.log(format!("🔎 Looked on Tidal for another release of '{}' that it still plays: none found", t.title));
+                    t
+                }
             },
             Err(e) => {
                 self.log(format!("⚠️ Could not search Tidal for another release of '{}': {e:#}", t.title));

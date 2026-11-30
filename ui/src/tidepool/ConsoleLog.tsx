@@ -30,7 +30,7 @@ export function lineKind(line: string): Kind {
   if (/^(✅|✔)|^Downloaded |^Moved |complete\.?$/i.test(l)) return "ok";
   if (/^(⚠️|⏳|🚫)|rate limit|can't stream/i.test(l)) return "warn";
   if (/^(⏭️|⏭)|already downloaded|^Exists |^Skipping/i.test(l)) return "skip";
-  if (/^(🔁|🎵|📁|📄|⚙️|🕖|🧹|🔄|ℹ️)/.test(l)) return "note";
+  if (/^(🔁|🔎|🎵|📁|📄|⚙️|🕖|🧹|🔄|ℹ️)/.test(l)) return "note";
   return "plain";
 }
 
