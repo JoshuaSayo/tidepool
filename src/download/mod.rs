@@ -377,7 +377,9 @@ impl Engine {
             return Ok(None);
         }
 
-        let stream = self.api.track_stream(t.id, quality).await?;
+        // tiddl skipped tracks that have an Atmos mix when the filter is "none";
+        // asking for stereo downloads them in stereo instead.
+        let stream = self.api.track_stream(t.id, quality, self.atmos_filter == "none").await?;
         let atmos = stream.audio_mode == "DOLBY_ATMOS";
         if (self.atmos_filter == "none" && atmos) || (self.atmos_filter == "only" && !atmos) {
             self.log(format!("Skipping {} due to Dolby Atmos filter '{}'", t.title, self.atmos_filter));

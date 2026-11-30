@@ -194,12 +194,15 @@ impl TidalApi {
     pub async fn lyrics(&self, track_id: u64) -> Result<Lyrics> {
         self.get(&format!("tracks/{track_id}/lyrics"), &self.cc().await).await
     }
-    pub async fn track_stream(&self, track_id: u64, quality: &str) -> Result<TrackStream> {
-        self.get(
-            &format!("tracks/{track_id}/playbackinfopostpaywall"),
-            &[("audioquality", quality.to_string()), ("playbackmode", "STREAM".into()), ("assetpresentation", "FULL".into())],
-        )
-        .await
+    /// With `stereo_only`, ask for the stereo version of tracks that also have a
+    /// Dolby Atmos mix. Otherwise Tidal sends the Atmos stream for those tracks.
+    pub async fn track_stream(&self, track_id: u64, quality: &str, stereo_only: bool) -> Result<TrackStream> {
+        let mut params =
+            vec![("audioquality", quality.to_string()), ("playbackmode", "STREAM".into()), ("assetpresentation", "FULL".into())];
+        if stereo_only {
+            params.push(("immersiveaudio", "false".into()));
+        }
+        self.get(&format!("tracks/{track_id}/playbackinfopostpaywall"), &params).await
     }
     pub async fn video_stream(&self, video_id: u64, quality: &str) -> Result<VideoStream> {
         self.get(

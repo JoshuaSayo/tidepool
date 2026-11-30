@@ -23,6 +23,10 @@ against ffmpeg), so ffmpeg is only needed for music videos.
 **Mixes are read directly.** Tidarr turned a mix into a temporary Tidal
 playlist; Tidepool reads mix items itself.
 
+**Dolby Atmos filter "none" asks Tidal for stereo.** tiddl skipped tracks
+that have an Atmos mix; Tidepool requests `immersiveaudio=false` and downloads
+them in stereo.
+
 **Listen on 127.0.0.1 by default.** Safer on a work network. Use
 `--host 0.0.0.0` (and `ADMIN_PASSWORD`) to reach it from a phone.
 
