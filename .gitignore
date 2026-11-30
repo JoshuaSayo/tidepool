@@ -1,0 +1,10 @@
+/target
+/ui/node_modules
+/ui/dist
+/tidepool-data
+/.cache
+/vault/graph
+/vault/.obsidian/workspace*.json
+.DS_Store
+*.swp
+.env
