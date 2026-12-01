@@ -1,0 +1,91 @@
+/* Tidepool touches on top of Tidarr's layout (kept out of Tidarr's files so
+   upstream UI updates still merge cleanly). */
+
+/* Header: let the app bar's glass show through. */
+#app-bar > div:first-child {
+  background-color: transparent !important;
+  box-shadow: none !important;
+}
+
+/* Logo: mark and name, the name hidden on narrow screens. */
+[data-testid="logo"] {
+  color: #e7eef8 !important;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  margin: 0;
+}
+[data-testid="logo"] svg {
+  transform: none !important;
+}
+[data-testid="logo"] span {
+  animation: none !important;
+  opacity: 1 !important;
+  padding-left: 0.6rem !important;
+  width: auto !important;
+}
+@media (max-width: 1100px) {
+  [data-testid="logo"] span {
+    display: none !important;
+  }
+}
+[data-testid="logo"]:hover {
+  color: #8ff0e4 !important;
+}
+
+/* Section titles: a soft tide line instead of a hard white rule. */
+.module-title > div {
+  border-bottom: 0 !important;
+  position: relative;
+}
+.module-title > div::after {
+  background: linear-gradient(90deg, rgba(79, 209, 197, 0.55), rgba(79, 140, 255, 0.25) 40%, transparent);
+  bottom: 0;
+  content: "";
+  height: 1px;
+  left: 0;
+  position: absolute;
+  right: 0;
+}
+
+/* Footer: quiet, out of the way. */
+.footer {
+  backdrop-filter: blur(12px);
+  background-color: rgba(6, 14, 26, 0.82) !important;
+  border-top: 1px solid rgba(145, 164, 191, 0.16);
+  color: #91a4bf;
+  font-size: 0.75rem !important;
+}
+.footer strong {
+  font-weight: 500;
+}
+.footer a {
+  color: #91a4bf !important;
+}
+.footer a svg {
+  height: 1.1rem;
+  width: 1.1rem;
+}
+
+/* Cover images: rounded like their cards. */
+.MuiCard-root img {
+  border-radius: 0;
+}
+
+/* Keyboard focus that is easy to see. */
+:focus-visible {
+  outline: 2px solid #4fd1c5;
+  outline-offset: 2px;
+}
+
+/* A soft landing when a Tidal link is pasted. */
+@keyframes tp-pulse {
+  0% {
+    box-shadow: 0 0 0 0 rgba(79, 209, 197, 0.55);
+  }
+  100% {
+    box-shadow: 0 0 0 14px rgba(79, 209, 197, 0);
+  }
+}
+.tp-pulse {
+  animation: tp-pulse 900ms ease-out 2;
+}

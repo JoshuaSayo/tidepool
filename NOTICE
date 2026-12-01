@@ -1,0 +1,20 @@
+Tidepool
+Copyright (c) 2026 JoshuaSayo and Tidepool contributors
+
+Tidepool is an independent project. It is not affiliated with, or endorsed
+by, Tidarr, tiddl or TIDAL.
+
+This product includes software derived from:
+
+* Tidarr (https://github.com/cstaelen/tidarr), MIT License,
+  Copyright (c) 2026 cl.st. The web interface in `ui/` is a modified copy of
+  Tidarr's `app/` folder, and the server API follows Tidarr's API.
+  See licenses/tidarr-LICENSE.md.
+
+* tiddl (https://github.com/oskvr37/tiddl), Apache License 2.0.
+  The downloader in `src/download/`, `src/tidal/` and `src/auth.rs` is a Rust
+  port of tiddl 3.4.4 (Python). It was rewritten, not copied; file naming
+  templates, the config.toml format and the auth.json format are kept
+  compatible. Changes: reimplemented in Rust, FLAC extraction from MP4 done
+  natively, playlist/mix handling adapted to Tidepool's queue.
+  See licenses/tiddl-LICENSE.txt.
