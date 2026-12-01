@@ -55,6 +55,18 @@ hooks (an import and a component), so the daily upstream UI merge rarely
 conflicts. Tidarr's Umami analytics script was removed from `index.html`:
 Tidepool sends nothing anywhere but Tidal.
 
+**Phone sync is a read-only WebDAV share over Tailscale.** Josh plays music
+with Poweramp (local files only) and Symfonium on an Android phone with an SD
+card. WebDAV is the one protocol both FolderSync (copies files for Poweramp)
+and Symfonium (media provider) speak, and it needs no Windows file sharing
+setup. It runs on its own port (`PHONE_PORT`, 8485) bound to all addresses
+but answers only Tailscale addresses (100.64.0.0/10, fd7a:115c:a1e0::/48) and
+this computer, always with a password, and refuses every write method
+([[webdav.rs]]). Tidepool learns device names from `tailscale status --json`
+([[tailscale.rs]]). A file counts as "on the phone" once the phone fetched it
+whole (range reads for tags don't count), or when it is older than the
+"Mark as up to date" time, for songs copied by cable before ([[phone/mod.rs]]).
+
 **Listen on 127.0.0.1 by default.** Safer on a work network. Use
 `--host 0.0.0.0` (and `ADMIN_PASSWORD`) to reach it from a phone.
 

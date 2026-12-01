@@ -16,8 +16,10 @@ chrono = { version = "0.4", features = ["serde"] }
 clap = { version = "4", features = ["derive", "env"] }
 croner = "3"
 futures-util = "0.3"
+httpdate = "1"
 lofty = "0.25"
 open = "5"
+percent-encoding = "2"
 ring = "0.17"
 regex = "1"
 reqwest = { version = "0.13", default-features = false, features = ["rustls-no-provider", "json", "stream", "form", "query", "http2", "system-proxy", "charset"] }
@@ -29,6 +31,7 @@ serde_json = "1"
 thiserror = "2"
 tokio = { version = "1", features = ["full"] }
 tokio-stream = { version = "0.1", features = ["sync"] }
+tokio-util = { version = "0.7", features = ["io"] }
 tower = { version = "0.5", default-features = false, features = ["util"] }
 toml = "0.9"
 tracing = "0.1"

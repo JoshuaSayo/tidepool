@@ -376,6 +376,38 @@ pub async fn not_implemented() -> Response {
         .into_response()
 }
 
+// ---- Phone sync (Tidepool only) ----
+
+pub async fn phone_status(State(st): State<Arc<AppState>>) -> Json<Value> {
+    Json(st.phone.status().await)
+}
+
+/// `{ "enabled": true }` and/or `{ "newPassword": true }`.
+pub async fn phone_settings(State(st): State<Arc<AppState>>, raw: Bytes) -> ApiResult {
+    let map = body(&raw, &[])?;
+    if let Some(on) = map.get("enabled").and_then(Value::as_bool) {
+        st.phone.set_enabled(on).await;
+    }
+    if map.get("newPassword").and_then(Value::as_bool) == Some(true) {
+        st.phone.regenerate_password();
+    }
+    Ok(Json(st.phone.status().await).into_response())
+}
+
+pub async fn phone_up_to_date(State(st): State<Arc<AppState>>, Path(key): Path<String>) -> ApiResult {
+    if !st.phone.mark_up_to_date(&key) {
+        return Err(status(StatusCode::NOT_FOUND));
+    }
+    Ok(Json(st.phone.status().await).into_response())
+}
+
+pub async fn phone_forget(State(st): State<Arc<AppState>>, Path(key): Path<String>) -> ApiResult {
+    if !st.phone.forget(&key) {
+        return Err(status(StatusCode::NOT_FOUND));
+    }
+    Ok(Json(st.phone.status().await).into_response())
+}
+
 #[cfg(test)]
 mod tests {
     #[test]

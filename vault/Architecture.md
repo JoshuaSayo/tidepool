@@ -38,6 +38,7 @@ flowchart LR
 | History | [[history.rs]] | `services/history.ts` |
 | Watched playlists | [[sync.rs]] | `services/sync.ts` |
 | Custom scripts | [[scripts.rs]] | `services/custom-scripts.ts` |
+| Phone sync (Tidepool only) | [[phone/mod.rs]], [[webdav.rs]], [[tailscale.rs]] | (none) |
 | Settings / `.env` | [[settings.rs]] | `services/config.ts` |
 | Data folder layout | [[paths.rs]] | `/shared` volume |
 

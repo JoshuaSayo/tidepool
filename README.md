@@ -14,6 +14,7 @@ It uses Tidarr's interface, so if you know Tidarr you know Tidepool.
 - `.m3u` playlists, custom file name templates (same `config.toml` as tiddl)
 - Download settings as a simple form; paste a Tidal link anywhere to open it
 - Readable download console, desktop notifications when downloads finish
+- Phone sync over Tailscale for FolderSync (Poweramp) or Symfonium, with a page showing what's on the phone
 - Optional password, API key for other apps, custom CSS, custom scripts
 - About 7 MB, a few MB of memory when idle
 
@@ -98,6 +99,35 @@ SYNC_CRON_EXPRESSION=0 3 * * *
 | `NO_BROWSER` | `false` | Don't open the browser at start (or `--no-browser`) |
 | `TIDDL_AUTH` | | Custom Tidal client id and secret (`id;secret`) |
 | `RUST_LOG` | `info` | Log detail (`debug` for more) |
+| `PHONE_PORT` | `8485` | Port of the phone sync share |
+| `PHONE_ALLOW_LAN` | `false` | Also let phones on your home network sync without Tailscale |
+| `TAILSCALE_PATH` | | Where `tailscale.exe` is, if not in its usual place |
+
+## Phone sync
+
+Click the phone icon at the top to share your library with your phone. Your
+phone then copies new songs from Tidepool on its own schedule, and the same
+window shows each phone: online or not, the last song it received, and which
+songs are still waiting.
+
+- **How it connects:** over [Tailscale](https://tailscale.com), so it works at
+  home, at the office or on mobile data. Install it on the computer and the
+  phone and sign in with the same account. Only Tailscale devices can connect
+  (set `PHONE_ALLOW_LAN=true` to also allow your home Wi-Fi), and they need
+  the password shown in the window.
+- **Read-only:** the share is WebDAV on port 8485. Phones can list and copy
+  songs; nothing in the library can be changed or deleted from the phone.
+- **FolderSync (for Poweramp):** add a WebDAV account with the address, login
+  and password from the window, then a folder pair from it to your music
+  folder on the phone, one way to the phone, with "Sync deletions" off and
+  "Overwrite old files" set to never. Poweramp picks up the new files.
+- **Symfonium:** add a WebDAV media provider with the same address, login and
+  password. Downloaded or cached songs count as on the phone.
+- **Already copied your songs by cable?** Press "Mark as up to date" on the
+  phone's card so only new downloads count as waiting.
+
+Tidepool must be running when the phone syncs. If Windows asks whether to let
+Tidepool use the network, allow private networks (Tailscale is one).
 
 ## ffmpeg (optional)
 
@@ -122,7 +152,8 @@ queue, history, sync list and custom CSS are all read as-is. Update
 `download_path` in `config.toml`, since Docker paths like `/music` don't exist
 on Windows.
 
-Not available yet: beets, ReplayGain, Lidarr, Plex/Jellyfin/Navidrome,
+Not available yet: beets, ReplayGain, Lidarr, Plex/Jellyfin/Navidrome (phone
+sync above covers Symfonium),
 notifications (Gotify, ntfy, Pushover, Apprise), OIDC login and download
 batches.
 

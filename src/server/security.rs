@@ -56,7 +56,7 @@ fn read_or_create(path: &Path, len: usize) -> String {
     s
 }
 
-fn write_private(path: &Path, content: &str) -> std::io::Result<()> {
+pub fn write_private(path: &Path, content: &str) -> std::io::Result<()> {
     std::fs::write(path, content)?;
     #[cfg(unix)]
     {

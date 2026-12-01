@@ -10,6 +10,7 @@ import {
 import { useAuth } from "src/provider/AuthProvider";
 import { useConfigProvider } from "src/provider/ConfigProvider";
 import { TidepoolLogo } from "src/tidepool/Logo";
+import { PhoneButton } from "src/tidepool/Phone";
 import { QualityType } from "src/types";
 
 import AtmosFilterButton from "../Buttons/AtmosFilterButton";
@@ -151,6 +152,13 @@ export const HeaderSearch = () => {
               }}
             >
               <DisplayButton />
+            </Box>
+            <Box
+              sx={{
+                flex: "0 0 auto",
+              }}
+            >
+              <PhoneButton />
             </Box>
             <Box
               sx={{

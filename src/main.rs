@@ -8,6 +8,7 @@ mod config;
 mod download;
 mod history;
 mod paths;
+mod phone;
 mod queue;
 mod scripts;
 mod server;
@@ -125,6 +126,9 @@ async fn run(args: Args, paths: paths::Paths) -> Result<()> {
     let sync = sync::SyncList::load(paths.sync_file.clone(), queue.clone());
     sync.start_cron().await;
 
+    let phone = phone::Phone::load(paths.root.join("phone.json"), config.clone());
+    phone.start().await;
+
     let security = server::security::Security::new(&paths.root, paths.api_key_file.clone());
     if security.auth_active() {
         tracing::info!("🔒 Password protection is on");
@@ -140,6 +144,7 @@ async fn run(args: Args, paths: paths::Paths) -> Result<()> {
         queue,
         history,
         sync,
+        phone,
         security,
         base_path: base_path.clone(),
         startup_output: output.join("\n"),
