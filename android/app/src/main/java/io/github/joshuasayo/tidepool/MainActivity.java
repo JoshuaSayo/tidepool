@@ -67,9 +67,6 @@ public class MainActivity extends Activity {
         super.onCreate(state);
         buildViews();
         handleIntent(getIntent());
-        if (Build.VERSION.SDK_INT >= 33) {
-            requestPermissions(new String[] {Manifest.permission.POST_NOTIFICATIONS}, 1);
-        }
     }
 
     @Override
@@ -137,6 +134,7 @@ public class MainActivity extends Activity {
                     main.post(() -> {
                         if (gen != waitGeneration) return;
                         loaded = true;
+                        askForNotifications();
                         panel.setVisibility(View.GONE);
                         web.setVisibility(View.VISIBLE);
                         web.loadUrl(TidepoolService.BASE + pendingPath);
@@ -154,6 +152,13 @@ public class MainActivity extends Activity {
                 if (gen == waitGeneration) showUnreachable();
             });
         }, "tidepool-wait").start();
+    }
+
+    /** Asked once Tidepool is up, so the dialog never holds up the start. */
+    private void askForNotifications() {
+        if (Build.VERSION.SDK_INT >= 33 && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != android.content.pm.PackageManager.PERMISSION_GRANTED) {
+            requestPermissions(new String[] {Manifest.permission.POST_NOTIFICATIONS}, 1);
+        }
     }
 
     private static boolean engineAnswers() {
