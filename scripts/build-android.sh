@@ -23,6 +23,9 @@ case "$(uname -s)" in
 esac
 bin="$ndk/toolchains/llvm/prebuilt/$host/bin"
 api=26
+# Phones have slow cores: optimize for speed rather than size (the desktop
+# build uses opt-level "z"). The APK grows by a couple of MB.
+export CARGO_PROFILE_RELEASE_OPT_LEVEL="${CARGO_PROFILE_RELEASE_OPT_LEVEL:-3}"
 [ -f ui/dist/index.html ] || echo "warning: ui/dist is missing; the APK will show a placeholder page" >&2
 
 for abi in ${TIDEPOOL_ABIS:-arm64-v8a x86_64}; do

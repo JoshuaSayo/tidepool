@@ -24,6 +24,9 @@ use crate::tidal::models::{Album, CreditsEntry, Media, Playlist, RawItem, Track,
 use crate::tidal::{ApiError, TidalApi};
 use template::{Context, Val};
 
+/// Segments of one file downloaded at the same time.
+const SEGMENTS_IN_FLIGHT: usize = 4;
+
 /// What the queue asks the engine to download.
 #[derive(Debug, Clone)]
 pub struct Job {
@@ -642,11 +645,26 @@ impl Engine {
 
     async fn fetch_once(&self, urls: &[String], part: &Path) -> Result<()> {
         let mut file = tokio::io::BufWriter::with_capacity(1 << 20, tokio::fs::File::create(part).await?);
-        for url in urls {
+        if let [url] = urls {
+            // One file: stream it to disk.
             let res = self.http.get(url).send().await?.error_for_status()?;
             let mut body = res.bytes_stream();
             while let Some(chunk) = body.next().await {
                 file.write_all(&chunk?).await?;
+            }
+        } else {
+            // Segments (hi-res DASH, videos): a few requests in flight, written
+            // in order, so each segment doesn't wait a full round trip. This
+            // matters most on phones and Wi-Fi, where round trips are slow.
+            let http = self.http.clone();
+            let mut segments = fstream::iter(urls.to_vec())
+                .map(move |url| {
+                    let http = http.clone();
+                    async move { http.get(url).send().await?.error_for_status()?.bytes().await }
+                })
+                .buffered(SEGMENTS_IN_FLIGHT);
+            while let Some(segment) = segments.next().await {
+                file.write_all(&segment?).await?;
             }
         }
         file.flush().await?;

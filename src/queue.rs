@@ -866,13 +866,34 @@ pub fn move_merge(src: &Path, dst: &Path) -> Result<usize> {
                 std::fs::remove_file(&to)?;
             }
             if std::fs::rename(&from, &to).is_err() {
-                std::fs::copy(&from, &to)?;
+                copy_file(&from, &to)?;
                 std::fs::remove_file(&from)?;
             }
             count += 1;
         }
     }
     Ok(count)
+}
+
+/// Copy with 1 MiB writes. Android's shared storage (Music folders, SD
+/// cards) goes through a user-space file system where the small writes of a
+/// plain copy are slow.
+fn copy_file(from: &Path, to: &Path) -> std::io::Result<u64> {
+    use std::io::{Read, Write};
+    let mut src = std::fs::File::open(from)?;
+    let mut dst = std::fs::File::create(to)?;
+    let mut buf = vec![0u8; 1 << 20];
+    let mut total = 0u64;
+    loop {
+        let n = src.read(&mut buf)?;
+        if n == 0 {
+            break;
+        }
+        dst.write_all(&buf[..n])?;
+        total += n as u64;
+    }
+    dst.sync_all()?;
+    Ok(total)
 }
 
 #[cfg(test)]

@@ -28,25 +28,43 @@ pub fn servers(list: &str) -> Vec<SocketAddr> {
     out
 }
 
-/// Look `host` up on each server in turn: IPv4 addresses first, then IPv6.
+/// Look `host` up: IPv4 addresses, else IPv6. Servers are asked in order,
+/// each starting a moment after the previous one unless it already answered,
+/// so one slow or silent server doesn't hold up the lookup.
 pub async fn lookup(host: &str, servers: &[SocketAddr]) -> io::Result<Vec<IpAddr>> {
+    use futures_util::stream::{FuturesUnordered, StreamExt};
+    let mut pending: FuturesUnordered<_> = servers
+        .iter()
+        .enumerate()
+        .map(|(i, &server)| async move {
+            tokio::time::sleep(STAGGER * i as u32).await;
+            lookup_on(server, host).await
+        })
+        .collect();
     let mut last = io::Error::new(io::ErrorKind::NotFound, "no DNS server to ask");
-    for &server in servers {
-        match query(server, host, TYPE_A).await {
-            Ok(v4) if !v4.is_empty() => return Ok(v4),
-            Ok(_) => {}
-            Err(e) => {
-                last = e;
-                continue;
-            }
-        }
-        match query(server, host, TYPE_AAAA).await {
-            Ok(v6) if !v6.is_empty() => return Ok(v6),
-            Ok(_) => last = io::Error::new(io::ErrorKind::NotFound, format!("{server} has no address for {host}")),
+    while let Some(result) = pending.next().await {
+        match result {
+            Ok(ips) => return Ok(ips),
+            // "Not permitted" from the first server says the most: keep it.
+            Err(e) if last.kind() == io::ErrorKind::PermissionDenied || last.raw_os_error() == Some(1) => drop(e),
             Err(e) => last = e,
         }
     }
     Err(last)
+}
+
+const STAGGER: Duration = Duration::from_millis(300);
+
+async fn lookup_on(server: SocketAddr, host: &str) -> io::Result<Vec<IpAddr>> {
+    let v4 = query(server, host, TYPE_A).await?;
+    if !v4.is_empty() {
+        return Ok(v4);
+    }
+    let v6 = query(server, host, TYPE_AAAA).await?;
+    if v6.is_empty() {
+        return Err(io::Error::new(io::ErrorKind::NotFound, format!("{server} has no address for {host}")));
+    }
+    Ok(v6)
 }
 
 async fn query(server: SocketAddr, host: &str, qtype: u16) -> io::Result<Vec<IpAddr>> {

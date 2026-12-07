@@ -36,39 +36,78 @@ fn read_dir_certs(dir: &Path) -> Vec<reqwest::Certificate> {
 /// first (it honours Private DNS), then plain DNS to the network's servers
 /// (passed by the app in `TIDEPOOL_DNS`) and public ones. Some phones answer
 /// "No address associated with hostname" to programs an app starts, even
-/// though their sockets work.
-pub struct Resolver {
+/// though their sockets work. Once the system resolver has failed it is
+/// skipped for a while, and answers are cached, so new connections don't pay
+/// for a failed lookup each time.
+#[derive(Clone)]
+pub struct Resolver(std::sync::Arc<ResolverInner>);
+
+struct ResolverInner {
     servers: Vec<std::net::SocketAddr>,
+    state: std::sync::Mutex<ResolverState>,
 }
+
+#[derive(Default)]
+struct ResolverState {
+    cache: std::collections::HashMap<String, (std::time::Instant, Vec<std::net::IpAddr>)>,
+    system_broken_until: Option<std::time::Instant>,
+}
+
+const CACHE_FOR: std::time::Duration = std::time::Duration::from_secs(300);
+const SKIP_SYSTEM_FOR: std::time::Duration = std::time::Duration::from_secs(600);
 
 impl Resolver {
     pub fn new() -> Self {
-        Self { servers: crate::direct_dns::servers(&crate::settings::env("TIDEPOOL_DNS")) }
+        Self(std::sync::Arc::new(ResolverInner {
+            servers: crate::direct_dns::servers(&crate::settings::env("TIDEPOOL_DNS")),
+            state: Default::default(),
+        }))
     }
+}
+
+fn addrs(ips: Vec<std::net::IpAddr>) -> reqwest::dns::Addrs {
+    Box::new(ips.into_iter().map(|ip| std::net::SocketAddr::new(ip, 0)).collect::<Vec<_>>().into_iter())
 }
 
 impl reqwest::dns::Resolve for Resolver {
     fn resolve(&self, name: reqwest::dns::Name) -> reqwest::dns::Resolving {
-        let servers = self.servers.clone();
+        let me = self.0.clone();
         let host = name.as_str().to_string();
         Box::pin(async move {
-            let h = host.clone();
-            let system = tokio::task::spawn_blocking(move || {
-                use std::net::ToSocketAddrs;
-                (h.as_str(), 0).to_socket_addrs().map(|a| a.collect::<Vec<_>>())
-            })
-            .await
-            .map_err(|e| std::io::Error::other(e.to_string()))?;
-            let system_err = match system {
-                Ok(addrs) if !addrs.is_empty() => return Ok(Box::new(addrs.into_iter()) as reqwest::dns::Addrs),
-                Ok(_) => "no addresses".to_string(),
-                Err(e) => e.to_string(),
+            let now = std::time::Instant::now();
+            let skip_system = {
+                let st = me.state.lock().unwrap();
+                if let Some((at, ips)) = st.cache.get(&host) {
+                    if now.duration_since(*at) < CACHE_FOR {
+                        return Ok(addrs(ips.clone()));
+                    }
+                }
+                st.system_broken_until.is_some_and(|t| now < t)
             };
-            match crate::direct_dns::lookup(&host, &servers).await {
+
+            let mut system_err = "skipped after earlier failures".to_string();
+            if !skip_system {
+                let h = host.clone();
+                let system = tokio::task::spawn_blocking(move || {
+                    use std::net::ToSocketAddrs;
+                    (h.as_str(), 0).to_socket_addrs().map(|a| a.map(|sa| sa.ip()).collect::<Vec<_>>())
+                })
+                .await
+                .map_err(|e| std::io::Error::other(e.to_string()))?;
+                match system {
+                    // The system resolver caches on its own: no need to keep these.
+                    Ok(ips) if !ips.is_empty() => return Ok(addrs(ips)),
+                    Ok(_) => system_err = "no addresses".into(),
+                    Err(e) => system_err = e.to_string(),
+                }
+                me.state.lock().unwrap().system_broken_until = Some(now + SKIP_SYSTEM_FOR);
+            }
+
+            match crate::direct_dns::lookup(&host, &me.servers).await {
                 Ok(ips) => {
-                    tracing::debug!("Looked up {host} with plain DNS (Android's resolver said: {system_err})");
-                    let addrs: Vec<std::net::SocketAddr> = ips.into_iter().map(|ip| std::net::SocketAddr::new(ip, 0)).collect();
-                    Ok(Box::new(addrs.into_iter()) as reqwest::dns::Addrs)
+                    tracing::debug!("Looked up {host} with plain DNS (Android's resolver: {system_err})");
+                    me.state.lock().unwrap().cache.insert(host, (now, ips.clone()));
+                    Ok(addrs(ips))
                 }
                 Err(e) => {
                     let blocked = e.kind() == std::io::ErrorKind::PermissionDenied || e.raw_os_error() == Some(1);
