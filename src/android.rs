@@ -31,3 +31,55 @@ fn read_dir_certs(dir: &Path) -> Vec<reqwest::Certificate> {
         .filter_map(|pem| reqwest::Certificate::from_pem(&pem).ok())
         .collect()
 }
+
+/// Name lookups for Tidepool's HTTP client on Android: the system resolver
+/// first (it honours Private DNS), then plain DNS to the network's servers
+/// (passed by the app in `TIDEPOOL_DNS`) and public ones. Some phones answer
+/// "No address associated with hostname" to programs an app starts, even
+/// though their sockets work.
+pub struct Resolver {
+    servers: Vec<std::net::SocketAddr>,
+}
+
+impl Resolver {
+    pub fn new() -> Self {
+        Self { servers: crate::direct_dns::servers(&crate::settings::env("TIDEPOOL_DNS")) }
+    }
+}
+
+impl reqwest::dns::Resolve for Resolver {
+    fn resolve(&self, name: reqwest::dns::Name) -> reqwest::dns::Resolving {
+        let servers = self.servers.clone();
+        let host = name.as_str().to_string();
+        Box::pin(async move {
+            let h = host.clone();
+            let system = tokio::task::spawn_blocking(move || {
+                use std::net::ToSocketAddrs;
+                (h.as_str(), 0).to_socket_addrs().map(|a| a.collect::<Vec<_>>())
+            })
+            .await
+            .map_err(|e| std::io::Error::other(e.to_string()))?;
+            let system_err = match system {
+                Ok(addrs) if !addrs.is_empty() => return Ok(Box::new(addrs.into_iter()) as reqwest::dns::Addrs),
+                Ok(_) => "no addresses".to_string(),
+                Err(e) => e.to_string(),
+            };
+            match crate::direct_dns::lookup(&host, &servers).await {
+                Ok(ips) => {
+                    tracing::debug!("Looked up {host} with plain DNS (Android's resolver said: {system_err})");
+                    let addrs: Vec<std::net::SocketAddr> = ips.into_iter().map(|ip| std::net::SocketAddr::new(ip, 0)).collect();
+                    Ok(Box::new(addrs.into_iter()) as reqwest::dns::Addrs)
+                }
+                Err(e) => {
+                    let blocked = e.kind() == std::io::ErrorKind::PermissionDenied || e.raw_os_error() == Some(1);
+                    let msg = if blocked {
+                        format!("Android is blocking Tidepool's internet access ({e}). Allow it in the phone's settings for Tidepool: mobile data and Wi-Fi, and battery saver set to No restrictions")
+                    } else {
+                        format!("could not look up {host} (Android: {system_err}; DNS: {e})")
+                    };
+                    Err(Box::new(std::io::Error::other(msg)) as Box<dyn std::error::Error + Send + Sync>)
+                }
+            }
+        })
+    }
+}

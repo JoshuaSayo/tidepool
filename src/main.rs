@@ -5,6 +5,8 @@
 
 mod auth;
 mod config;
+#[cfg_attr(not(target_os = "android"), allow(dead_code))]
+mod direct_dns;
 mod download;
 mod history;
 mod paths;
@@ -97,7 +99,7 @@ async fn run(args: Args, paths: paths::Paths) -> Result<()> {
         .connect_timeout(Duration::from_secs(20))
         .read_timeout(Duration::from_secs(90));
     #[cfg(target_os = "android")]
-    let http = http.tls_certs_only(android::root_certificates());
+    let http = http.tls_certs_only(android::root_certificates()).dns_resolver(Arc::new(android::Resolver::new()));
     let http = http.build()?;
 
     let auth = auth::AuthStore::load(paths.auth_json.clone(), http.clone());

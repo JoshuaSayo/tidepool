@@ -10,6 +10,10 @@ import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.pm.ServiceInfo;
 import android.media.MediaScannerConnection;
+import android.net.ConnectivityManager;
+import android.net.LinkProperties;
+import android.net.Network;
+import android.net.Uri;
 import android.net.wifi.WifiManager;
 import android.os.Build;
 import android.os.IBinder;
@@ -29,6 +33,7 @@ import java.io.InputStream;
 import java.io.InputStreamReader;
 import java.io.OutputStream;
 import java.net.HttpURLConnection;
+import java.net.InetAddress;
 import java.net.URL;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
@@ -240,6 +245,8 @@ public class TidepoolService extends Service {
         env.put("TMPDIR", getCacheDir().getAbsolutePath());
         env.put("NO_COLOR", "1");
         env.put("TIDEPOOL_LIBRARY", library());
+        env.put("TIDEPOOL_DNS", dnsServers());
+        checkNetwork();
         pb.directory(data);
         pb.redirectErrorStream(true);
 
@@ -259,6 +266,55 @@ public class TidepoolService extends Service {
         int code = p.waitFor();
         process = null;
         return code;
+    }
+
+    /** The current network's DNS servers, comma separated, for the engine's fallback lookups. */
+    private String dnsServers() {
+        try {
+            ConnectivityManager cm = getSystemService(ConnectivityManager.class);
+            Network n = cm.getActiveNetwork();
+            LinkProperties lp = n == null ? null : cm.getLinkProperties(n);
+            if (lp == null) return "";
+            List<String> out = new ArrayList<>();
+            for (InetAddress a : lp.getDnsServers()) out.add(a.getHostAddress());
+            return String.join(",", out);
+        } catch (Exception e) {
+            return "";
+        }
+    }
+
+    /**
+     * Says so (log and notification) when Android blocks this app's internet
+     * access, e.g. "Restrict data usage" or a battery saver on Xiaomi phones.
+     */
+    @SuppressWarnings("deprecation")
+    private void checkNetwork() {
+        try {
+            ConnectivityManager cm = getSystemService(ConnectivityManager.class);
+            android.net.NetworkInfo info = cm.getActiveNetworkInfo();
+            String state = info == null ? "no network" : info.getTypeName() + " " + info.getDetailedState();
+            boolean blocked = info != null && info.getDetailedState() == android.net.NetworkInfo.DetailedState.BLOCKED;
+            boolean dataSaver = cm.getRestrictBackgroundStatus() == ConnectivityManager.RESTRICT_BACKGROUND_STATUS_ENABLED;
+            String line = "Android network: " + state + (dataSaver ? ", data saver on for Tidepool" : "") + ", DNS " + dnsServers();
+            Log.i(TAG, line);
+            remember(line);
+            if (blocked) {
+                Intent settings = new Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:" + getPackageName()))
+                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                Notification n = new Notification.Builder(this, CHANNEL_DOWNLOADS)
+                        .setSmallIcon(R.drawable.ic_stat_tidepool)
+                        .setContentTitle("Android is blocking Tidepool's internet")
+                        .setStyle(new Notification.BigTextStyle().bigText(
+                                "Tap to open Tidepool's settings. Allow mobile data and Wi-Fi (\"Restrict data usage\"), and set Battery saver to No restrictions."))
+                        .setContentText("Tap to open Tidepool's settings")
+                        .setContentIntent(PendingIntent.getActivity(this, 2, settings, PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT))
+                        .setAutoCancel(true)
+                        .build();
+                getSystemService(NotificationManager.class).notify(3, n);
+            }
+        } catch (Exception e) {
+            Log.w(TAG, "network check failed", e);
+        }
     }
 
     /** The library folder for a new config: chosen once, on first start. */
