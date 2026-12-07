@@ -5,6 +5,10 @@
 type Bridge = {
   /** JSON list of `{ label, path }`: Music folders on the phone and SD card. */
   musicFolders(): string;
+  /** JSON `BackgroundStatus`. */
+  backgroundStatus?(): string;
+  /** Asks Android again to let Tidepool run in the background, then opens the phone maker's pages. */
+  fixBackground?(): void;
 };
 
 function bridge(): Bridge | undefined {
@@ -26,4 +30,27 @@ export function androidMusicFolders(): MusicFolder[] {
   } catch {
     return [];
   }
+}
+
+export type BackgroundStatus = {
+  /** Android's battery optimization leaves Tidepool alone. */
+  unrestricted: boolean;
+  /** Phone maker, e.g. "Xiaomi". */
+  maker: string;
+  /** Extra settings pages this maker needs. */
+  steps: { label: string; hint: string }[];
+};
+
+/** Whether Tidepool may keep running with the screen off (undefined outside the app). */
+export function androidBackgroundStatus(): BackgroundStatus | undefined {
+  try {
+    const raw = bridge()?.backgroundStatus?.();
+    return raw ? (JSON.parse(raw) as BackgroundStatus) : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+export function fixAndroidBackground() {
+  bridge()?.fixBackground?.();
 }

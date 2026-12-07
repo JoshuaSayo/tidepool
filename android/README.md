@@ -27,9 +27,13 @@ Later builds install over the old one and keep your login and queue.
   downloading. Tap **Stop** on that notification to quit it completely.
 - When an item finishes you get a notification, and Android's media library is
   told about the new songs so players list them right away.
-- Xiaomi/Redmi phones: if downloads stop with the screen off, set Tidepool's
-  battery saver to **No restrictions** (Settings > Apps > Tidepool > Battery
-  saver).
+- **Battery optimization:** once Tidepool is up the first time, Android asks
+  "Let app always run in background?": tap **Allow**. Android never lets an
+  app change this silently. On phones whose maker adds its own battery saver
+  (Xiaomi/Redmi/Poco, Samsung, Huawei/Honor, Oppo/Realme/OnePlus, Vivo, Asus,
+  Nokia, Tecno/Infinix), Tidepool then opens the right pages: on Xiaomi,
+  **Battery saver > No restrictions** and **Autostart > on**. Settings > Keep
+  running in the background shows the state and runs this again.
 
 Not on Android: Phone sync (the phone is the library) and ffmpeg (music
 videos are saved as `.ts`; songs don't need it).

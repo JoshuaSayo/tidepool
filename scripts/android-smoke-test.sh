@@ -25,6 +25,8 @@ adb wait-for-device
 adb install -r -g "$apk" || fail "install"
 adb shell appops set --uid "$pkg" MANAGE_EXTERNAL_STORAGE allow || fail "grant all files access"
 adb shell pm grant "$pkg" android.permission.POST_NOTIFICATIONS || true
+# Already exempt from battery optimization, so its one-time dialog stays out of the screenshot.
+adb shell dumpsys deviceidle whitelist +"$pkg" >/dev/null || true
 adb shell am start -W -n "$pkg/.MainActivity" || fail "start activity"
 adb forward tcp:8484 tcp:8484
 

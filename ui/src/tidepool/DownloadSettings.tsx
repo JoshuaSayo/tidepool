@@ -21,7 +21,7 @@ import {
 import { useApiFetcher } from "src/provider/ApiFetcherProvider";
 import { useConfigProvider } from "src/provider/ConfigProvider";
 
-import { androidMusicFolders, isAndroidApp } from "./android";
+import { androidBackgroundStatus, androidMusicFolders, fixAndroidBackground, isAndroidApp } from "./android";
 import { notificationsEnabled, setNotificationsEnabled } from "./Extras";
 import { tide } from "./theme";
 import { getTomlValue, setTomlValue } from "./tomlEdit";
@@ -110,6 +110,15 @@ export function DownloadSettings() {
   const [notify, setNotify] = useState(notificationsEnabled());
   const android = isAndroidApp();
   const folders = useMemo(() => androidMusicFolders(), []);
+  const [background, setBackground] = useState(androidBackgroundStatus());
+
+  // Re-check after coming back from Android's settings.
+  useEffect(() => {
+    if (!android) return;
+    const refresh = () => document.visibilityState === "visible" && setBackground(androidBackgroundStatus());
+    document.addEventListener("visibilitychange", refresh);
+    return () => document.removeEventListener("visibilitychange", refresh);
+  }, [android]);
 
   const read = useCallback((toml: string): Values => {
     const out = {} as Values;
@@ -338,6 +347,29 @@ export function DownloadSettings() {
           )}
         </Stack>
       </Row>
+
+      {background && (
+        <Row
+          title="Keep running in the background"
+          hint={
+            background.steps.length > 0
+              ? `So downloads go on with the screen off. ${background.maker} phones also need: ${background.steps.map((st) => `${st.label} (${st.hint})`).join(", ")}.`
+              : "So downloads go on with the screen off."
+          }
+        >
+          <Stack direction="row" sx={{ alignItems: "center", gap: 1, flexWrap: "wrap" }}>
+            <Chip
+              size="small"
+              color={background.unrestricted ? "success" : "warning"}
+              icon={background.unrestricted ? <CheckCircle /> : undefined}
+              label={background.unrestricted ? "Battery optimization off" : "Battery optimization on"}
+            />
+            <Button size="small" variant="outlined" onClick={() => fixAndroidBackground()}>
+              {background.unrestricted && background.steps.length > 0 ? `${background.maker} settings` : "Fix"}
+            </Button>
+          </Stack>
+        </Row>
+      )}
 
       {android ? (
         <Row title="Notifications" hint="The Tidepool app tells you when a download finishes or fails, even when it's closed.">

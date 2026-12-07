@@ -3,6 +3,7 @@ package io.github.joshuasayo.tidepool;
 import android.Manifest;
 import android.annotation.SuppressLint;
 import android.app.Activity;
+import android.app.AlertDialog;
 import android.content.ActivityNotFoundException;
 import android.content.Intent;
 import android.graphics.Color;
@@ -63,6 +64,8 @@ public class MainActivity extends Activity {
     private boolean loaded;
     private String pendingPath = "/";
     private int waitGeneration;
+    private boolean makerStepsPending;
+    private static final String PREF_BACKGROUND_ASKED = "background_asked";
 
     @Override
     protected void onCreate(Bundle state) {
@@ -81,6 +84,9 @@ public class MainActivity extends Activity {
             startAndWait();
         } else if (!TidepoolService.isRunning()) {
             showStopped();
+        } else if (makerStepsPending) {
+            makerStepsPending = false;
+            showMakerSteps();
         }
     }
 
@@ -158,11 +164,52 @@ public class MainActivity extends Activity {
         }, "tidepool-wait").start();
     }
 
-    /** Asked once Tidepool is up, so the dialog never holds up the start. */
+    /**
+     * Asked once Tidepool is up, so no dialog holds up the start: notifications
+     * first, then keeping Tidepool running in the background.
+     */
     private void askForNotifications() {
         if (Build.VERSION.SDK_INT >= 33 && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != android.content.pm.PackageManager.PERMISSION_GRANTED) {
             requestPermissions(new String[] {Manifest.permission.POST_NOTIFICATIONS}, 1);
+        } else {
+            setUpBackgroundRunning(false);
         }
+    }
+
+    /**
+     * Asks Android to stop optimizing Tidepool's battery use (a one-tap system
+     * dialog), then shows this phone maker's own battery and autostart pages.
+     * Automatic once on first start; again whenever the settings page asks.
+     */
+    private void setUpBackgroundRunning(boolean again) {
+        android.content.SharedPreferences prefs = getSharedPreferences(TidepoolService.PREFS, MODE_PRIVATE);
+        if (!again && prefs.getBoolean(PREF_BACKGROUND_ASKED, false)) return;
+        prefs.edit().putBoolean(PREF_BACKGROUND_ASKED, true).apply();
+        if (BackgroundRunning.requestUnrestricted(this)) {
+            makerStepsPending = true; // shown when the system dialog closes
+        } else {
+            showMakerSteps();
+        }
+    }
+
+    private void showMakerSteps() {
+        List<BackgroundRunning.Step> steps = BackgroundRunning.makerSteps(this);
+        if (steps.isEmpty() || isFinishing()) return;
+        StringBuilder msg = new StringBuilder(BackgroundRunning.makerName())
+                .append(" phones pause apps in the background on their own. So downloads keep going with the screen off:\n");
+        for (BackgroundRunning.Step st : steps) msg.append("\n• ").append(st.label).append(": ").append(st.hint);
+        AlertDialog.Builder b = new AlertDialog.Builder(this, android.R.style.Theme_Material_Dialog_Alert)
+                .setTitle("Keep Tidepool running")
+                .setMessage(msg)
+                .setNegativeButton("Done", null);
+        b.setPositiveButton(steps.get(0).label, (d, w) -> openMakerStep(steps.get(0)));
+        if (steps.size() > 1) b.setNeutralButton(steps.get(1).label, (d, w) -> openMakerStep(steps.get(1)));
+        b.show();
+    }
+
+    private void openMakerStep(BackgroundRunning.Step step) {
+        // Back here after the settings page, offer the remaining steps again.
+        makerStepsPending = BackgroundRunning.open(this, step);
     }
 
     private static boolean engineAnswers() {
@@ -198,6 +245,7 @@ public class MainActivity extends Activity {
     public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] results) {
         super.onRequestPermissionsResult(requestCode, permissions, results);
         if (requestCode == 2 && Storage.canWriteMusic(this)) startAndWait();
+        if (requestCode == 1) setUpBackgroundRunning(false);
     }
 
     private void showStopped() {
@@ -370,6 +418,18 @@ public class MainActivity extends Activity {
         @JavascriptInterface
         public String musicFolders() {
             return Storage.musicFoldersJson(MainActivity.this);
+        }
+
+        /** `{ unrestricted, maker, steps: [{ label, hint }] }` */
+        @JavascriptInterface
+        public String backgroundStatus() {
+            return BackgroundRunning.statusJson(MainActivity.this);
+        }
+
+        /** Runs the background-running setup again (system dialog, then maker pages). */
+        @JavascriptInterface
+        public void fixBackground() {
+            main.post(() -> setUpBackgroundRunning(true));
         }
     }
 }

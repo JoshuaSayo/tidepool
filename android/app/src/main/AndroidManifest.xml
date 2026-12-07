@@ -8,6 +8,8 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.WAKE_LOCK" />
+    <!-- One-tap system dialog: let Tidepool run in the background unoptimized. -->
+    <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
     <!-- Songs go straight into Music folders on the phone or SD card. -->
     <uses-permission
         android:name="android.permission.MANAGE_EXTERNAL_STORAGE"
