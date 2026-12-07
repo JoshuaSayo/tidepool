@@ -58,7 +58,9 @@ jobs:
         env:
           TIDEPOOL_VERSION_CODE: ${{ github.run_number }}
         run: |
+          set -o pipefail
           export ANDROID_NDK_HOME="${ANDROID_NDK_HOME:-$ANDROID_NDK_LATEST_HOME}"
+          echo "NDK: $ANDROID_NDK_HOME"
           java -version
           scripts/build-android.sh 2>&1 | tee build.log
       - name: Report the build error
