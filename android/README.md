@@ -46,9 +46,21 @@ Later builds install over the old one and keep your login and queue.
     library (every folder, phone and SD card) and skips a Tidal song with the
     same title, artist and length. The list is refreshed every 30 minutes and
     after downloads.
+  - **Replace lower-quality copies** (off at first): when the phone has a
+    song only as an MP3 or other lossy file, the better version downloads
+    anyway and the old file moves to `Tidepool replaced` at the top of the
+    same storage (with a `.nomedia`, so players skip it). Nothing is deleted.
   - **Watched playlists** are checked every day at 3 AM; an alarm wakes the
     phone for it, also after a restart.
   - Waiting items say why in the queue (for example "Waiting for Wi-Fi").
+- Dialogs fit the phone's width and dim the page behind them.
+- **Upgrade old songs:** finds the phone's MP3s and other lossy songs on
+  Tidal, using the files' own tags (title, artist, album, ISRC, length).
+  Matches are listed old and new side by side with a play button for each:
+  "Exact" (same ISRC) and "Same song" (title, artist, length within 2 s)
+  start ticked; "Check this" (length a few seconds off, another title or a
+  live take) starts unticked. The ticked ones download at Max quality, and
+  each old file moves to `Tidepool replaced` once its new version is in.
 - **New songs from the laptop:** copies what Tidepool on the laptop
   downloaded, over Tailscale, instead of downloading it again. On the laptop
   turn on Phone sync (phone icon at the top) and enter its Tailscale address

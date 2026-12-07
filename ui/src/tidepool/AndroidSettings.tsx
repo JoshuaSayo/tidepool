@@ -24,6 +24,7 @@ import { handleForbidden, withAuthHeader } from "src/helpers/auth-utils";
 import { androidPhoneSettings, PhoneSettingKey, PhoneSettings, setAndroidPhoneSetting } from "./android";
 import { formatBytes, when } from "./Phone";
 import { tide } from "./theme";
+import { UpgradeOldSongs } from "./Upgrade";
 
 type LaptopProgress = { current: string; done: number; total: number; bytesDone: number; bytesTotal: number };
 
@@ -155,6 +156,14 @@ function PhoneRules() {
         onChange={(on) => set("skipOnPhone", on)}
         extra={s.skipOnPhone && <Chip size="small" label={`${s.songsOnPhone.toLocaleString()} songs found`} />}
       />
+      {s.replaceLower !== undefined && (
+        <Toggle
+          title="Replace lower-quality copies"
+          hint='When the phone has a song only as an MP3 or another lower quality, download the better version anyway and move the old file to the "Tidepool replaced" folder on the same storage. Nothing is deleted.'
+          checked={s.replaceLower}
+          onChange={(on) => set("replaceLower", on)}
+        />
+      )}
       <Stack direction="row" sx={{ gap: 1.5, py: 1.5, alignItems: "center" }}>
         <Box sx={{ flex: "1 1 auto" }}>
           <Typography sx={{ fontWeight: 600 }}>Watched playlists</Typography>
@@ -347,6 +356,7 @@ export function AndroidSettings() {
   return (
     <>
       <PhoneRules />
+      <UpgradeOldSongs />
       <LaptopSync />
     </>
   );

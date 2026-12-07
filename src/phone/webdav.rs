@@ -338,6 +338,48 @@ async fn get(phone: &Arc<Phone>, device: Option<&str>, head: bool, range: Option
     res.body(Body::from_stream(stream)).unwrap()
 }
 
+/// A local file (not through the share), with ranges for seeking: used to
+/// preview old songs in "Upgrade old songs".
+pub async fn serve_file(path: &Path, headers: &axum::http::HeaderMap) -> Response {
+    let Ok(meta) = tokio::fs::metadata(path).await else { return text(StatusCode::NOT_FOUND, "Not found") };
+    if !meta.is_file() {
+        return text(StatusCode::NOT_FOUND, "Not found");
+    }
+    let len = meta.len();
+    let range = match headers.get(header::RANGE).and_then(|v| v.to_str().ok()) {
+        Some(v) => match parse_range(v, len) {
+            Ok(r) => r,
+            Err(()) => {
+                return Response::builder()
+                    .status(StatusCode::RANGE_NOT_SATISFIABLE)
+                    .header(header::CONTENT_RANGE, format!("bytes */{len}"))
+                    .body(Body::empty())
+                    .unwrap()
+            }
+        },
+        None => None,
+    };
+    let (start, end) = range.unwrap_or((0, len.saturating_sub(1)));
+    let count = if len == 0 { 0 } else { end - start + 1 };
+    let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+    let mut file = match tokio::fs::File::open(path).await {
+        Ok(f) => f,
+        Err(e) => return text(StatusCode::INTERNAL_SERVER_ERROR, &format!("Could not read the file: {e}")),
+    };
+    if start > 0 && file.seek(SeekFrom::Start(start)).await.is_err() {
+        return text(StatusCode::INTERNAL_SERVER_ERROR, "Could not read the file");
+    }
+    let mut res = Response::builder()
+        .status(if range.is_some() { StatusCode::PARTIAL_CONTENT } else { StatusCode::OK })
+        .header(header::CONTENT_TYPE, content_type(&name))
+        .header(header::ACCEPT_RANGES, "bytes")
+        .header(header::CONTENT_LENGTH, count);
+    if range.is_some() {
+        res = res.header(header::CONTENT_RANGE, format!("bytes {start}-{end}/{len}"));
+    }
+    res.body(Body::from_stream(ReaderStream::with_capacity(file.take(count), 64 * 1024))).unwrap()
+}
+
 /// A plain page for checking the share in a browser.
 async fn dir_page(path: &Path, segs: &[String]) -> Response {
     let mut names: Vec<(String, bool)> = vec![];

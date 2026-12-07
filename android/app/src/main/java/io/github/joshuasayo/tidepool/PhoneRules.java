@@ -26,6 +26,7 @@ final class PhoneRules {
     static final String CHARGING_ONLY = "chargingOnly";
     static final String SKIP_ON_PHONE = "skipOnPhone";
     static final String STORAGE_GUARD = "storageGuard";
+    static final String REPLACE_LOWER = "replaceLower";
 
     /** Hold below this much free space, release above the higher mark. */
     private static final long LOW = 1024L * 1024 * 1024;
@@ -38,7 +39,8 @@ final class PhoneRules {
     }
 
     static boolean get(Context ctx, String key) {
-        boolean dflt = !CHARGING_ONLY.equals(key); // everything else starts on
+        // Only while charging and replacing old copies start off, the rest on.
+        boolean dflt = !CHARGING_ONLY.equals(key) && !REPLACE_LOWER.equals(key);
         return prefs(ctx).getBoolean(key, dflt);
     }
 
@@ -54,6 +56,7 @@ final class PhoneRules {
                     .put(CHARGING_ONLY, get(ctx, CHARGING_ONLY))
                     .put(SKIP_ON_PHONE, get(ctx, SKIP_ON_PHONE))
                     .put(STORAGE_GUARD, get(ctx, STORAGE_GUARD))
+                    .put(REPLACE_LOWER, get(ctx, REPLACE_LOWER))
                     .put("songsOnPhone", songsOnPhone)
                     .put("network", new String[] {"offline", "mobile", "wifi"}[network(ctx)])
                     .put("charging", charging(ctx))
@@ -64,7 +67,8 @@ final class PhoneRules {
     }
 
     static boolean known(String key) {
-        return WIFI_ONLY.equals(key) || CHARGING_ONLY.equals(key) || SKIP_ON_PHONE.equals(key) || STORAGE_GUARD.equals(key);
+        return WIFI_ONLY.equals(key) || CHARGING_ONLY.equals(key) || SKIP_ON_PHONE.equals(key) || STORAGE_GUARD.equals(key)
+                || REPLACE_LOWER.equals(key);
     }
 
     /**

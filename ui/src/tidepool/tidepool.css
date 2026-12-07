@@ -89,3 +89,8 @@
 .tp-pulse {
   animation: tp-pulse 900ms ease-out 2;
 }
+
+/* The floating queue button sits under dialogs, not on top of them. */
+.MuiSpeedDial-root {
+  z-index: 1200 !important;
+}

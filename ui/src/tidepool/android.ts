@@ -59,7 +59,7 @@ export function fixAndroidBackground() {
   bridge()?.fixBackground?.();
 }
 
-export type PhoneSettingKey = "wifiOnly" | "chargingOnly" | "skipOnPhone" | "storageGuard";
+export type PhoneSettingKey = "wifiOnly" | "chargingOnly" | "skipOnPhone" | "storageGuard" | "replaceLower";
 
 export type PhoneSettings = Record<PhoneSettingKey, boolean> & {
   /** Songs in Android's media library (phone and SD card). */

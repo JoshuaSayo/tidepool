@@ -20,6 +20,7 @@ mod server;
 mod settings;
 mod sync;
 mod tidal;
+mod upgrade;
 
 #[cfg(target_os = "android")]
 mod android;
@@ -140,6 +141,7 @@ async fn run(args: Args, paths: paths::Paths) -> Result<()> {
     phone.start().await;
     let laptop = laptop::Laptop::load(paths.root.join("laptop.json"), http.clone(), config.clone(), queue.clone());
     laptop.start();
+    let upgrade = upgrade::Upgrade::load(paths.root.join("upgrade.json"), api.clone(), queue.clone());
 
     let security = server::security::Security::new(&paths.root, paths.api_key_file.clone());
     if security.auth_active() {
@@ -158,6 +160,7 @@ async fn run(args: Args, paths: paths::Paths) -> Result<()> {
         sync,
         phone,
         laptop,
+        upgrade,
         security,
         base_path: base_path.clone(),
         startup_output: output.join("\n"),

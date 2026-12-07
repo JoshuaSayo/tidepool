@@ -72,27 +72,27 @@ pub fn song_title(video_title: &str) -> String {
 }
 
 /// The title without anything in brackets or after " - ".
-fn base_title(s: &str) -> String {
+pub fn base_title(s: &str) -> String {
     let end = s.find(['(', '[']).unwrap_or(s.len());
     let s = &s[..end];
     let s = s.split(" - ").next().unwrap_or(s);
     normalize(s)
 }
 
-fn full_title(t: &Track) -> String {
+pub fn full_title(t: &Track) -> String {
     match t.version.as_deref() {
         Some(v) if !v.is_empty() && !t.title.contains(v) => format!("{} ({v})", t.title),
         _ => t.title.clone(),
     }
 }
 
-fn is_other_version(title: &str) -> bool {
+pub fn is_other_version(title: &str) -> bool {
     let n = normalize(title);
     let words: Vec<&str> = n.split(' ').collect();
     OTHER_VERSIONS.iter().any(|w| if w.contains(' ') { n.contains(w) } else { words.contains(w) })
 }
 
-fn quality_rank(t: &Track) -> u8 {
+pub fn quality_rank(t: &Track) -> u8 {
     if t.media_metadata.tags.iter().any(|x| x == "HIRES_LOSSLESS") {
         3
     } else {

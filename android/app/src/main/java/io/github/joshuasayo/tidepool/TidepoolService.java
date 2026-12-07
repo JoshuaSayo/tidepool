@@ -588,6 +588,14 @@ public class TidepoolService extends Service {
         show(shown);
 
         for (JSONObject it : done) notifyDone(it);
+
+        // Old copies the engine moved to "Tidepool replaced": Android's media
+        // library forgets the old path (and ignores the new one, .nomedia).
+        List<String> replaced = DeviceSongs.takeReplaced(this);
+        if (!replaced.isEmpty()) {
+            MediaScannerConnection.scanFile(this, replaced.toArray(new String[0]), null, null);
+            songsDue = System.currentTimeMillis() + 20_000;
+        }
         if (anyFinished) {
             scanLibrary();
             songsDue = System.currentTimeMillis() + 20_000; // after Android has indexed them
