@@ -16,6 +16,9 @@ mod settings;
 mod sync;
 mod tidal;
 
+#[cfg(target_os = "android")]
+mod android;
+
 use std::net::SocketAddr;
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -92,8 +95,10 @@ async fn run(args: Args, paths: paths::Paths) -> Result<()> {
     let http = reqwest::Client::builder()
         .user_agent(concat!("tidepool/", env!("CARGO_PKG_VERSION")))
         .connect_timeout(Duration::from_secs(20))
-        .read_timeout(Duration::from_secs(90))
-        .build()?;
+        .read_timeout(Duration::from_secs(90));
+    #[cfg(target_os = "android")]
+    let http = http.tls_certs_only(android::root_certificates());
+    let http = http.build()?;
 
     let auth = auth::AuthStore::load(paths.auth_json.clone(), http.clone());
     let a = auth.get().await;
@@ -169,6 +174,16 @@ async fn run(args: Args, paths: paths::Paths) -> Result<()> {
     }
 
     let shutdown = async {
+        // Ctrl+C in a console; SIGTERM when the Android app (or a service manager) stops Tidepool.
+        #[cfg(unix)]
+        {
+            let mut term = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate()).expect("SIGTERM handler");
+            tokio::select! {
+                _ = tokio::signal::ctrl_c() => {}
+                _ = term.recv() => {}
+            }
+        }
+        #[cfg(not(unix))]
         let _ = tokio::signal::ctrl_c().await;
         tracing::info!("👋 Shutting down");
         // Live-update connections never end on their own: don't wait for them.

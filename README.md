@@ -129,6 +129,13 @@ songs are still waiting.
 Tidepool must be running when the phone syncs. If Windows asks whether to let
 Tidepool use the network, allow private networks (Tailscale is one).
 
+## Android
+
+Tidepool also runs on Android phones: the same app and web UI, downloading
+straight into the phone's Music folder or SD card. Download
+`tidepool-android.apk` from the **Tidepool for Android (preview)** release.
+See [android/README.md](android/README.md).
+
 ## ffmpeg (optional)
 
 Music needs nothing else: Tidepool extracts hi-res FLAC by itself. Music

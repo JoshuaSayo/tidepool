@@ -191,6 +191,11 @@ impl TemplatesConfig {
 }
 
 pub fn default_download_path() -> PathBuf {
+    // The Android app picks the phone's Music folder (or the SD card's).
+    let library = crate::settings::env("TIDEPOOL_LIBRARY");
+    if !library.is_empty() {
+        return PathBuf::from(library);
+    }
     home_dir().unwrap_or_else(|| PathBuf::from(".")).join("Music").join("Tidepool")
 }
 
