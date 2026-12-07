@@ -32,6 +32,9 @@ static CURRENT: OnceLock<Arc<Upgrade>> = OnceLock::new();
 /// Wait between Tidal searches, to stay well under its rate limits.
 const SEARCH_GAP: Duration = Duration::from_millis(350);
 
+/// Anything shorter is an alarm, ringtone or other sound, not a song.
+const MIN_SONG_SECS: u64 = 60;
+
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase", default)]
 pub struct OldSong {
@@ -109,7 +112,9 @@ pub struct Upgrade {
 
 impl Upgrade {
     pub fn load(file: PathBuf, api: TidalApi, queue: Arc<Queue>) -> Arc<Self> {
-        let saved: Saved = std::fs::read(&file).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
+        let mut saved: Saved = std::fs::read(&file).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
+        // Lists from older builds also held alarms and other short sounds.
+        saved.candidates.retain(|c| looks_like_song(&c.old.path, c.old.duration));
         let me = Arc::new(Self { file, api, queue, saved: Mutex::new(saved), running: Mutex::new(None), stop: AtomicBool::new(false) });
         let _ = CURRENT.set(me.clone());
         me
@@ -179,10 +184,15 @@ impl Upgrade {
 
     async fn run_scan(&self, fresh: bool) -> Result<()> {
         let Some(idx) = device_songs::current() else { bail!("No song list from the app") };
-        let songs: Vec<Song> = idx.songs.iter().filter(|s| maybe_lossy(&s.path) && !in_replaced(&s.path)).cloned().collect();
+        let songs: Vec<Song> = idx
+            .songs
+            .iter()
+            .filter(|s| maybe_lossy(&s.path) && !in_replaced(&s.path) && s.music != Some(false) && looks_like_song(&s.path, s.duration))
+            .cloned()
+            .collect();
         let before: HashMap<String, Candidate> = {
             let s = self.saved.lock().unwrap();
-            s.candidates.iter().map(|c| (c.old.path.clone(), c.clone())).collect()
+            s.candidates.iter().filter(|c| looks_like_song(&c.old.path, c.old.duration)).map(|c| (c.old.path.clone(), c.clone())).collect()
         };
         self.set_progress(|p| p.total = songs.len());
         let mut out: Vec<Candidate> = Vec::new();
@@ -210,6 +220,9 @@ impl Upgrade {
             let Some(old) = tokio::task::spawn_blocking(move || read_old(&path, &s2)).await.ok().flatten() else { continue };
             if old.score >= 1000 {
                 continue; // lossless already (ALAC in .m4a)
+            }
+            if !looks_like_song(&old.path, old.duration) {
+                continue; // the media library didn't know the length
             }
             let pseudo = old_as_track(&old);
             if idx.find_all(&pseudo).iter().any(|c| c.path != old.path && is_lossless_name(&c.path) && Path::new(&c.path).exists()) {
@@ -355,6 +368,50 @@ fn is_lossless_name(path: &str) -> bool {
 
 fn in_replaced(path: &str) -> bool {
     path.contains(&format!("/{}/", device_songs::REPLACED_DIR))
+}
+
+/// Not an alarm, ringtone, notification sound, recording, voice note or app
+/// sound: at least a minute long (when known) and not in a folder for those.
+fn looks_like_song(path: &str, duration: u64) -> bool {
+    if duration > 0 && duration < MIN_SONG_SECS {
+        return false;
+    }
+    const FOLDERS: &[&str] = &[
+        "alarms",
+        "alarm",
+        "ringtones",
+        "ringtone",
+        "notifications",
+        "notification",
+        "ui",
+        "sounds",
+        "system sounds",
+        "recordings",
+        "recorder",
+        "voice recorder",
+        "sound recorder",
+        "soundrecorder",
+        "sound_recorder",
+        "call",
+        "call recordings",
+        "callrecord",
+        "callrecordings",
+        "call_rec",
+        "voice notes",
+        "voice memos",
+        "podcasts",
+        "podcast",
+        "audiobooks",
+        "audiobook",
+        "android",
+        "miui",
+        ".thumbnails",
+    ];
+    const APPS: &[&str] = &["whatsapp", "telegram", "viber", "messenger", "signal", "discord", "snapchat", "instagram", "tiktok"];
+    let lower = path.to_lowercase();
+    let folders: Vec<&str> = lower.split('/').collect();
+    let folders = &folders[..folders.len().saturating_sub(1)];
+    !folders.iter().any(|f| FOLDERS.contains(f) || APPS.iter().any(|a| f.contains(a)))
 }
 
 /// The old file's tags and quality; Android's media library and the file name
@@ -648,7 +705,8 @@ mod tests {
                 return;
             }
         }
-        let song = Song { path: tagged.display().to_string(), size: 1, title: "x".into(), artist: "<unknown>".into(), duration: 0 };
+        let song =
+            Song { path: tagged.display().to_string(), size: 1, title: "x".into(), artist: "<unknown>".into(), duration: 0, music: None };
         let o = read_old(&tagged, &song).unwrap();
         assert_eq!((o.title.as_str(), o.artist.as_str(), o.album.as_str()), ("Sofia", "Clairo", "Immunity"));
         assert_eq!(o.duration, 3);
@@ -660,6 +718,7 @@ mod tests {
             title: "The Cab - Angel With A Shotgun".into(),
             artist: "<unknown>".into(),
             duration: 3,
+            music: None,
         };
         let o = read_old(&plain, &song).unwrap();
         assert_eq!((o.title.as_str(), o.artist.as_str()), ("Angel With A Shotgun", "The Cab"));
@@ -670,6 +729,17 @@ mod tests {
         assert!(maybe_lossy("/sd/a.MP3"));
         assert!(!maybe_lossy("/sd/a.flac"));
         assert!(in_replaced("/storage/1234-5678/Tidepool replaced/Music/a.mp3"));
+        assert!(looks_like_song("/storage/1234-5678/Music/Adele/Hello.mp3", 295));
+        assert!(looks_like_song("/storage/1234-5678/Music/Adele/Hello.mp3", 0));
+        assert!(looks_like_song("/storage/emulated/0/Music/Sounds of Blackness/Optimistic.mp3", 250));
+        assert!(!looks_like_song("/storage/emulated/0/Music/Adele/Beep.mp3", 12));
+        assert!(!looks_like_song("/storage/emulated/0/Alarms/Morning.mp3", 180));
+        assert!(!looks_like_song("/storage/emulated/0/Ringtones/Song cut.mp3", 0));
+        assert!(!looks_like_song("/storage/emulated/0/Notifications/Ping.ogg", 0));
+        assert!(!looks_like_song("/storage/emulated/0/MIUI/sound_recorder/rec 1.mp3", 300));
+        assert!(!looks_like_song("/storage/emulated/0/Android/media/com.whatsapp/WhatsApp/Media/WhatsApp Audio/AUD-1.opus", 200));
+        assert!(!looks_like_song("/storage/emulated/0/Recordings/Call/call 1.m4a", 400));
+        assert!(!looks_like_song("/storage/emulated/0/Telegram/Telegram Audio/a.mp3", 200));
         assert_eq!(base_or_title("Seven (feat. Latto)"), "Seven");
     }
 }

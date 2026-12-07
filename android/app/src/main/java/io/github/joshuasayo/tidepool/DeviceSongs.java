@@ -18,6 +18,7 @@ import java.io.InputStreamReader;
 import java.io.OutputStream;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
 
 /**
@@ -59,22 +60,31 @@ final class DeviceSongs {
         } else {
             uris.add(MediaStore.Audio.Media.EXTERNAL_CONTENT_URI);
         }
-        String[] cols = {
+        List<String> cols = new ArrayList<>(Arrays.asList(
             MediaStore.Audio.Media.DATA, MediaStore.Audio.Media.TITLE, MediaStore.Audio.Media.ARTIST,
-            MediaStore.Audio.Media.DURATION, MediaStore.Audio.Media.SIZE,
-        };
+            MediaStore.Audio.Media.DURATION, MediaStore.Audio.Media.SIZE, MediaStore.Audio.Media.IS_MUSIC,
+            MediaStore.Audio.Media.IS_ALARM, MediaStore.Audio.Media.IS_RINGTONE,
+            MediaStore.Audio.Media.IS_NOTIFICATION, MediaStore.Audio.Media.IS_PODCAST));
+        if (Build.VERSION.SDK_INT >= 29) cols.add(MediaStore.Audio.Media.IS_AUDIOBOOK);
+        if (Build.VERSION.SDK_INT >= 31) cols.add(MediaStore.Audio.Media.IS_RECORDING);
+        String[] projection = cols.toArray(new String[0]);
         JSONArray songs = new JSONArray();
         try {
             for (Uri uri : uris) {
-                try (Cursor c = ctx.getContentResolver().query(uri, cols, null, null, null)) {
+                try (Cursor c = ctx.getContentResolver().query(uri, projection, null, null, null)) {
                     if (c == null) continue;
                     while (c.moveToNext()) {
+                        // Music, not an alarm, ringtone, notification sound,
+                        // podcast, audiobook or recording.
+                        boolean music = c.getInt(5) != 0;
+                        for (int i = 6; i < projection.length; i++) music &= c.getInt(i) == 0;
                         songs.put(new JSONObject()
                                 .put("path", nz(c.getString(0)))
                                 .put("title", nz(c.getString(1)))
                                 .put("artist", nz(c.getString(2)))
                                 .put("duration", c.getLong(3) / 1000)
-                                .put("size", c.getLong(4)));
+                                .put("size", c.getLong(4))
+                                .put("music", music));
                     }
                 }
             }

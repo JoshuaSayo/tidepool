@@ -29,6 +29,9 @@ pub struct Song {
     pub duration: u64,
     /// Bytes; 0 when unknown.
     pub size: u64,
+    /// Android's media library says whether this is music, or an alarm,
+    /// ringtone, notification sound, recording, podcast... (None: older app).
+    pub music: Option<bool>,
 }
 
 /// What the app writes: the songs, and whether to replace lower-quality copies.
@@ -294,7 +297,7 @@ mod tests {
     }
 
     fn song(title: &str, artist: &str, duration: u64) -> Song {
-        Song { path: format!("/sd/{title}.flac"), title: title.into(), artist: artist.into(), duration, size: 100 }
+        Song { path: format!("/sd/{title}.flac"), title: title.into(), artist: artist.into(), duration, size: 100, music: None }
     }
 
     #[test]

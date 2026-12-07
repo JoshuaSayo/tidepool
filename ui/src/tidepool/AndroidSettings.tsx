@@ -1,6 +1,7 @@
-// Settings that only exist in the Android app: when downloads may run, skipping
-// songs the phone already has, watched playlists, and copying new songs from
-// Tidepool on the laptop over Tailscale.
+// Settings that only exist in the Android app: when downloads may run, running
+// in the background, skipping songs the phone already has, watched playlists,
+// and copying new songs from Tidepool on the laptop over Tailscale. Each card
+// is a section of the app's Settings menu (PhoneShell.tsx).
 import { ReactNode, useCallback, useEffect, useState } from "react";
 import { CheckCircle, Laptop, Save, Sync } from "@mui/icons-material";
 import {
@@ -21,10 +22,17 @@ import {
 import { TIDARR_API_URL } from "src/contants";
 import { handleForbidden, withAuthHeader } from "src/helpers/auth-utils";
 
-import { androidPhoneSettings, PhoneSettingKey, PhoneSettings, setAndroidPhoneSetting } from "./android";
+import {
+  androidBackgroundStatus,
+  androidPhoneSettings,
+  fixAndroidBackground,
+  PhoneSettingKey,
+  PhoneSettings,
+  setAndroidPhoneSetting,
+} from "./android";
 import { formatBytes, when } from "./Phone";
+import { useInSection } from "./section";
 import { tide } from "./theme";
-import { UpgradeOldSongs } from "./Upgrade";
 
 type LaptopProgress = { current: string; done: number; total: number; bytesDone: number; bytesTotal: number };
 
@@ -66,13 +74,16 @@ function post<T>(path: string, body: object = {}) {
 }
 
 function Card({ title, hint, icon, children }: { title: string; hint: ReactNode; icon?: ReactNode; children: ReactNode }) {
+  const inSection = useInSection();
   return (
     <Paper variant="outlined" sx={{ p: { xs: 2, md: 3 }, mb: 3, borderRadius: "20px", bgcolor: alpha(tide.surface, 0.7) }}>
-      <Stack direction="row" sx={{ alignItems: "center", gap: 1 }}>
-        {icon}
-        <Typography variant="h2">{title}</Typography>
-      </Stack>
-      <Typography variant="body2" sx={{ color: "text.secondary", mt: 0.5, mb: 1 }}>
+      {!inSection && (
+        <Stack direction="row" sx={{ alignItems: "center", gap: 1 }}>
+          {icon}
+          <Typography variant="h2">{title}</Typography>
+        </Stack>
+      )}
+      <Typography variant="body2" sx={{ color: "text.secondary", mt: inSection ? 0 : 0.5, mb: 1 }}>
         {hint}
       </Typography>
       {children}
@@ -109,8 +120,46 @@ function Toggle({
   );
 }
 
-/** Wi-Fi only, charging only, low storage, songs already on the phone, watched playlists. */
-function PhoneRules() {
+/** Android's battery optimization, and the phone maker's own settings. */
+function KeepRunning() {
+  const [b, setB] = useState(androidBackgroundStatus());
+
+  // Re-check after coming back from Android's settings.
+  useEffect(() => {
+    const refresh = () => document.visibilityState === "visible" && setB(androidBackgroundStatus());
+    document.addEventListener("visibilitychange", refresh);
+    return () => document.removeEventListener("visibilitychange", refresh);
+  }, []);
+
+  if (!b) return null;
+  return (
+    <Stack direction="row" sx={{ gap: 1.5, py: 1.5, borderBottom: `1px solid ${tide.line}`, alignItems: "flex-start" }}>
+      <Box sx={{ flex: "1 1 auto" }}>
+        <Typography sx={{ fontWeight: 600 }}>Keep running in the background</Typography>
+        <Typography variant="body2" sx={{ color: "text.secondary", mt: 0.25 }}>
+          {b.steps.length > 0
+            ? `So downloads go on with the screen off. ${b.maker} phones also need: ${b.steps.map((st) => `${st.label} (${st.hint})`).join(", ")}.`
+            : "So downloads go on with the screen off."}
+        </Typography>
+        <Box sx={{ mt: 1 }}>
+          <Chip
+            size="small"
+            color={b.unrestricted ? "success" : "warning"}
+            icon={b.unrestricted ? <CheckCircle /> : undefined}
+            label={b.unrestricted ? "Battery optimization off" : "Battery optimization on"}
+          />
+        </Box>
+      </Box>
+      <Button size="small" variant="outlined" onClick={() => fixAndroidBackground()} sx={{ flex: "0 0 auto" }}>
+        {b.unrestricted && b.steps.length > 0 ? `${b.maker} settings` : "Fix"}
+      </Button>
+    </Stack>
+  );
+}
+
+/** Wi-Fi only, charging only, low storage, running in the background, songs
+ * already on the phone, watched playlists. */
+export function PhoneRules() {
   const [s, setS] = useState<PhoneSettings | undefined>(androidPhoneSettings());
   const [watched, setWatched] = useState<number>();
   const [checking, setChecking] = useState(false);
@@ -143,6 +192,7 @@ function PhoneRules() {
         onChange={(on) => set("chargingOnly", on)}
         extra={<Chip size="small" label={s.charging ? "Charging now" : "Not charging now"} color={s.charging ? "success" : "default"} />}
       />
+      <KeepRunning />
       <Toggle
         title="Pause when storage is low"
         hint="Downloads wait when less than 1 GB is free where the library is, and continue once there is room again."
@@ -202,7 +252,7 @@ const INTERVALS = [
 ];
 
 /** Copies new songs from Tidepool on the laptop (its Phone sync share) over Tailscale. */
-function LaptopSync() {
+export function LaptopSync() {
   const [status, setStatus] = useState<LaptopStatus>();
   const [url, setUrl] = useState<string>();
   const [password, setPassword] = useState("");
@@ -348,16 +398,5 @@ function LaptopSync() {
         )}
       </Stack>
     </Card>
-  );
-}
-
-/** Everything Android-only, under Download settings. */
-export function AndroidSettings() {
-  return (
-    <>
-      <PhoneRules />
-      <UpgradeOldSongs />
-      <LaptopSync />
-    </>
   );
 }

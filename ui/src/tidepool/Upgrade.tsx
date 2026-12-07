@@ -29,6 +29,7 @@ import { TIDARR_API_URL } from "src/contants";
 import { handleForbidden, withAuthHeader } from "src/helpers/auth-utils";
 
 import { when } from "./Phone";
+import { useInSection } from "./section";
 import { tide } from "./theme";
 
 type OldSong = {
@@ -157,6 +158,7 @@ function usePreview() {
 
 /** The card under the phone settings. */
 export function UpgradeOldSongs() {
+  const inSection = useInSection();
   const [open, setOpen] = useState(false);
   const { status, setStatus, refresh } = useUpgradeStatus(open);
   const [error, setError] = useState<string>();
@@ -180,14 +182,16 @@ export function UpgradeOldSongs() {
 
   return (
     <Paper variant="outlined" sx={{ p: { xs: 2, md: 3 }, mb: 3, borderRadius: "20px", bgcolor: alpha(tide.surface, 0.7) }}>
-      <Stack direction="row" sx={{ alignItems: "center", gap: 1 }}>
-        <UpgradeIcon sx={{ color: tide.teal }} />
-        <Typography variant="h2">Upgrade old songs</Typography>
-      </Stack>
-      <Typography variant="body2" sx={{ color: "text.secondary", mt: 0.5, mb: 1.5 }}>
+      {!inSection && (
+        <Stack direction="row" sx={{ alignItems: "center", gap: 1 }}>
+          <UpgradeIcon sx={{ color: tide.teal }} />
+          <Typography variant="h2">Upgrade old songs</Typography>
+        </Stack>
+      )}
+      <Typography variant="body2" sx={{ color: "text.secondary", mt: inSection ? 0 : 0.5, mb: 1.5 }}>
         Finds the songs on this phone that are MP3s or another lower quality, looks each one up on Tidal, and shows you the matches
         side by side to check. The ones you keep download in the best quality, and the old files move to a "Tidepool replaced" folder,
-        so nothing is lost.
+        so nothing is lost. Alarms, ringtones, notification sounds, recordings and anything shorter than a minute are left out.
       </Typography>
 
       {(error || status.error) && (
