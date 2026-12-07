@@ -138,6 +138,7 @@ public class TidepoolService extends Service {
             stopSelf();
             return START_NOT_STICKY;
         }
+        Log.i(TAG, "service: start");
         Notification n = buildServiceNotification(getString(R.string.notif_starting));
         if (Build.VERSION.SDK_INT >= 34) {
             startForeground(NOTIF_SERVICE, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE);
@@ -242,6 +243,7 @@ public class TidepoolService extends Service {
         pb.directory(data);
         pb.redirectErrorStream(true);
 
+        Log.i(TAG, "service: running " + exe + " (library " + env.get("TIDEPOOL_LIBRARY") + ")");
         Process p = pb.start();
         process = p;
         try (OutputStream out = new FileOutputStream(log, true);

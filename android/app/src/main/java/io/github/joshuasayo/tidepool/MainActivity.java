@@ -14,6 +14,7 @@ import android.os.Handler;
 import android.os.Looper;
 import android.os.Message;
 import android.provider.Settings;
+import android.util.Log;
 import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.View;
@@ -50,6 +51,7 @@ public class MainActivity extends Activity {
     private static final List<String> TYPES = Arrays.asList("track", "album", "playlist", "mix", "artist", "video");
     private static final Pattern TIDAL_URL = Pattern.compile("https?://(?:[a-z]+\\.)?tidal\\.com/\\S+", Pattern.CASE_INSENSITIVE);
 
+    private static final String TAG = "Tidepool";
     private final Handler main = new Handler(Looper.getMainLooper());
     private WebView web;
     private LinearLayout panel;
@@ -72,6 +74,7 @@ public class MainActivity extends Activity {
     @Override
     protected void onResume() {
         super.onResume();
+        Log.i(TAG, "window: files access " + Storage.canWriteMusic(this) + ", loaded " + loaded + ", engine running " + TidepoolService.isRunning());
         if (!Storage.canWriteMusic(this)) {
             showFilesAccess();
         } else if (!loaded) {
@@ -124,6 +127,7 @@ public class MainActivity extends Activity {
     // ---- Starting the engine -------------------------------------------------
 
     private void startAndWait() {
+        Log.i(TAG, "window: starting the engine");
         TidepoolService.start(this);
         showPanel(getString(R.string.starting), null, true, null, null);
         final int gen = ++waitGeneration;

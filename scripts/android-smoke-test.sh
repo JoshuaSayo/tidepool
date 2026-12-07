@@ -11,6 +11,12 @@ fail() {
   echo "--- logcat"
   adb logcat -d -s Tidepool:V AndroidRuntime:E | tail -n 30
   adb logcat -d | grep -i "tidepool" | grep -v " Tidepool:" | tail -n 8
+  echo "--- state"
+  adb shell appops get "$pkg" MANAGE_EXTERNAL_STORAGE
+  adb shell ps -A | grep -i tidepool
+  adb shell dumpsys activity services "$pkg" | grep -E "ServiceRecord|isForeground|startRequested" | head -n 6
+  adb shell uiautomator dump /sdcard/ui.xml >/dev/null 2>&1 &&
+    adb shell cat /sdcard/ui.xml | grep -o 'text="[^"]\+"' | head -n 12
   echo "FAIL: $*"
   exit 1
 }
