@@ -7,7 +7,13 @@ cd "$(dirname "$0")/.."
 exec > >(tee smoke.log) 2>&1
 pkg=io.github.joshuasayo.tidepool
 apk=dist/tidepool-android.apk
-fail() { echo "FAIL: $*"; adb logcat -d -s Tidepool:V AndroidRuntime:E ActivityManager:W | tail -n 80; exit 1; }
+fail() {
+  echo "--- logcat"
+  adb logcat -d -s Tidepool:V AndroidRuntime:E | tail -n 30
+  adb logcat -d | grep -i "tidepool" | grep -v " Tidepool:" | tail -n 8
+  echo "FAIL: $*"
+  exit 1
+}
 
 adb wait-for-device
 adb install -r -g "$apk" || fail "install"
