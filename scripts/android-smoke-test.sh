@@ -12,7 +12,7 @@ fail() {
   adb logcat -d -s Tidepool:V AndroidRuntime:E | tail -n 30
   adb logcat -d | grep -i "tidepool" | grep -v " Tidepool:" | tail -n 8
   echo "--- state"
-  adb shell appops get "$pkg" MANAGE_EXTERNAL_STORAGE
+  adb shell appops get --uid "$pkg" MANAGE_EXTERNAL_STORAGE
   adb shell ps -A | grep -i tidepool
   adb shell dumpsys activity services "$pkg" | grep -E "ServiceRecord|isForeground|startRequested" | head -n 6
   adb shell uiautomator dump /sdcard/ui.xml >/dev/null 2>&1 &&
@@ -23,7 +23,7 @@ fail() {
 
 adb wait-for-device
 adb install -r -g "$apk" || fail "install"
-adb shell appops set "$pkg" MANAGE_EXTERNAL_STORAGE allow || fail "grant all files access"
+adb shell appops set --uid "$pkg" MANAGE_EXTERNAL_STORAGE allow || fail "grant all files access"
 adb shell pm grant "$pkg" android.permission.POST_NOTIFICATIONS || true
 adb shell am start -W -n "$pkg/.MainActivity" || fail "start activity"
 adb forward tcp:8484 tcp:8484
