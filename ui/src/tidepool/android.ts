@@ -9,6 +9,10 @@ type Bridge = {
   backgroundStatus?(): string;
   /** Asks Android again to let Tidepool run in the background, then opens the phone maker's pages. */
   fixBackground?(): void;
+  /** JSON `PhoneSettings`. */
+  phoneSettings?(): string;
+  /** Turns one phone rule on or off; returns JSON `PhoneSettings`. */
+  setPhoneSetting?(key: PhoneSettingKey, on: boolean): string;
 };
 
 function bridge(): Bridge | undefined {
@@ -53,4 +57,30 @@ export function androidBackgroundStatus(): BackgroundStatus | undefined {
 
 export function fixAndroidBackground() {
   bridge()?.fixBackground?.();
+}
+
+export type PhoneSettingKey = "wifiOnly" | "chargingOnly" | "skipOnPhone" | "storageGuard";
+
+export type PhoneSettings = Record<PhoneSettingKey, boolean> & {
+  /** Songs in Android's media library (phone and SD card). */
+  songsOnPhone: number;
+  network: "offline" | "mobile" | "wifi";
+  charging: boolean;
+};
+
+function parse<T>(raw: string | undefined): T | undefined {
+  try {
+    return raw ? (JSON.parse(raw) as T) : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/** The phone's own download rules (undefined outside the app or in older app builds). */
+export function androidPhoneSettings(): PhoneSettings | undefined {
+  return parse<PhoneSettings>(bridge()?.phoneSettings?.());
+}
+
+export function setAndroidPhoneSetting(key: PhoneSettingKey, on: boolean): PhoneSettings | undefined {
+  return parse<PhoneSettings>(bridge()?.setPhoneSetting?.(key, on));
 }

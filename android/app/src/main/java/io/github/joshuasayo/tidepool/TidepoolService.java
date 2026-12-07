@@ -5,8 +5,10 @@ import android.app.NotificationChannel;
 import android.app.NotificationManager;
 import android.app.PendingIntent;
 import android.app.Service;
+import android.content.BroadcastReceiver;
 import android.content.Context;
 import android.content.Intent;
+import android.content.IntentFilter;
 import android.content.SharedPreferences;
 import android.content.pm.ServiceInfo;
 import android.media.MediaScannerConnection;
@@ -43,6 +45,8 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Objects;
+import java.util.TimeZone;
 import java.util.concurrent.TimeUnit;
 
 /**
@@ -55,11 +59,21 @@ import java.util.concurrent.TimeUnit;
  * keep going with the app closed. While something is downloading it holds a
  * wake lock and a Wi-Fi lock; when an item finishes it posts a notification and
  * asks Android to index the new songs so music players see them right away.
+ *
+ * <p>It also applies the phone's own rules ({@link PhoneRules}: Wi-Fi only,
+ * only while charging, low storage) by putting Tidepool's queue on hold, keeps
+ * the list of songs already on the phone fresh ({@link DeviceSongs}), shows
+ * download and laptop-copy progress with Pause and Cancel buttons, and sets
+ * the alarm that wakes the phone for the daily watched-playlist check.
  */
 public class TidepoolService extends Service {
     static final int PORT = 8484;
     static final String BASE = "http://127.0.0.1:" + PORT;
     static final String ACTION_STOP = "io.github.joshuasayo.tidepool.STOP";
+    static final String ACTION_PAUSE = "io.github.joshuasayo.tidepool.PAUSE";
+    static final String ACTION_RESUME = "io.github.joshuasayo.tidepool.RESUME";
+    static final String ACTION_CANCEL = "io.github.joshuasayo.tidepool.CANCEL";
+    static final String EXTRA_ID = "id";
     static final String PREFS = "tidepool";
     static final String PREF_LIBRARY = "library";
 
@@ -68,12 +82,15 @@ public class TidepoolService extends Service {
     private static final String CHANNEL_DOWNLOADS = "downloads";
     private static final int NOTIF_SERVICE = 1;
     private static final int MAX_LOG_LINES = 300;
+    private static final long SONGS_EVERY = 30 * 60_000L;
     private static final String[] MEDIA_EXT = {".flac", ".m4a", ".mp3", ".mp4", ".ts", ".ogg", ".opus", ".wav"};
 
     /** Last lines the engine printed, for the error screen. */
     private static final ArrayDeque<String> recent = new ArrayDeque<>();
     private static volatile boolean running;
     private static volatile boolean failed;
+    private static volatile TidepoolService instance;
+    private static volatile boolean rulesChanged = true;
 
     private volatile boolean stopping;
     private volatile Process process;
@@ -81,10 +98,21 @@ public class TidepoolService extends Service {
     private Thread poller;
     private PowerManager.WakeLock wakeLock;
     private WifiManager.WifiLock wifiLock;
-    private String shownText = "";
+    private String shownKey = "";
     private final Map<String, String> lastStatus = new HashMap<>();
     private boolean firstPoll = true;
     private long lastScan;
+    private final Object pollLock = new Object();
+    private boolean kicked;
+    private BroadcastReceiver powerReceiver;
+    private ConnectivityManager.NetworkCallback networkCallback;
+    /** Library folder from Tidepool's settings, refreshed every minute. */
+    private String library = "";
+    private long libraryFetched;
+    private boolean heldForStorage;
+    private long songsRefreshed;
+    private long songsDue;
+    private boolean laptopWasRunning;
 
     static boolean isRunning() {
         return running;
@@ -102,6 +130,13 @@ public class TidepoolService extends Service {
     private static synchronized void remember(String line) {
         recent.addLast(line);
         while (recent.size() > MAX_LOG_LINES) recent.removeFirst();
+    }
+
+    /** A phone rule changed in the app: apply it now. */
+    static void rulesChanged() {
+        rulesChanged = true;
+        TidepoolService s = instance;
+        if (s != null) s.kick();
     }
 
     static void start(Context ctx) {
@@ -132,6 +167,36 @@ public class TidepoolService extends Service {
             wifiLock = wm.createWifiLock(mode, "tidepool:downloads");
             wifiLock.setReferenceCounted(false);
         }
+
+        // Re-check the Wi-Fi and charger rules as soon as either changes.
+        powerReceiver = new BroadcastReceiver() {
+            @Override
+            public void onReceive(Context c, Intent i) {
+                kick();
+            }
+        };
+        IntentFilter power = new IntentFilter();
+        power.addAction(Intent.ACTION_POWER_CONNECTED);
+        power.addAction(Intent.ACTION_POWER_DISCONNECTED);
+        if (Build.VERSION.SDK_INT >= 33) registerReceiver(powerReceiver, power, Context.RECEIVER_NOT_EXPORTED);
+        else registerReceiver(powerReceiver, power);
+        networkCallback = new ConnectivityManager.NetworkCallback() {
+            @Override
+            public void onAvailable(Network n) {
+                kick();
+            }
+
+            @Override
+            public void onLost(Network n) {
+                kick();
+            }
+        };
+        try {
+            getSystemService(ConnectivityManager.class).registerDefaultNetworkCallback(networkCallback);
+        } catch (RuntimeException e) {
+            networkCallback = null;
+        }
+        instance = this;
     }
 
     @Override
@@ -142,6 +207,16 @@ public class TidepoolService extends Service {
             stopForeground(STOP_FOREGROUND_REMOVE);
             stopSelf();
             return START_NOT_STICKY;
+        }
+        String action = intent == null ? null : intent.getAction();
+        boolean control = ACTION_PAUSE.equals(action) || ACTION_RESUME.equals(action) || ACTION_CANCEL.equals(action);
+        if (control && supervisor != null && supervisor.isAlive()) {
+            String id = intent.getStringExtra(EXTRA_ID);
+            new Thread(() -> {
+                control(action, id);
+                kick();
+            }, "tidepool-action").start();
+            return START_STICKY;
         }
         Log.i(TAG, "service: start");
         Notification n = buildServiceNotification(getString(R.string.notif_starting));
@@ -159,6 +234,11 @@ public class TidepoolService extends Service {
             poller = new Thread(this::poll, "tidepool-poller");
             poller.start();
         }
+        try {
+            DailyCheck.schedule(this);
+        } catch (RuntimeException e) {
+            Log.w(TAG, "could not set the daily alarm", e);
+        }
         return START_STICKY;
     }
 
@@ -166,6 +246,13 @@ public class TidepoolService extends Service {
     public void onDestroy() {
         stopping = true;
         running = false;
+        instance = null;
+        try {
+            if (powerReceiver != null) unregisterReceiver(powerReceiver);
+            if (networkCallback != null) getSystemService(ConnectivityManager.class).unregisterNetworkCallback(networkCallback);
+        } catch (RuntimeException ignored) {
+            // Already gone.
+        }
         Process p = process;
         if (p != null) {
             // SIGTERM first so Tidepool saves its queue, then make sure it's gone.
@@ -246,6 +333,8 @@ public class TidepoolService extends Service {
         env.put("NO_COLOR", "1");
         env.put("TIDEPOOL_LIBRARY", library());
         env.put("TIDEPOOL_DNS", dnsServers());
+        env.put("TIDEPOOL_DEVICE_SONGS", DeviceSongs.file(this).getAbsolutePath());
+        env.put("TZ", TimeZone.getDefault().getID());
         checkNetwork();
         pb.directory(data);
         pb.redirectErrorStream(true);
@@ -342,6 +431,13 @@ public class TidepoolService extends Service {
 
     // ---- Watching the queue ------------------------------------------------
 
+    private void kick() {
+        synchronized (pollLock) {
+            kicked = true;
+            pollLock.notifyAll();
+        }
+    }
+
     private void poll() {
         lastScan = System.currentTimeMillis();
         while (!stopping) {
@@ -351,7 +447,11 @@ public class TidepoolService extends Service {
                 Log.w(TAG, "poll failed", e);
             }
             try {
-                Thread.sleep(4000);
+                synchronized (pollLock) {
+                    if (!kicked) pollLock.wait(4000);
+                    kicked = false;
+                }
+                Thread.sleep(250); // let a burst of changes settle
             } catch (InterruptedException e) {
                 return;
             }
@@ -366,22 +466,45 @@ public class TidepoolService extends Service {
         }
         JSONArray queue = new JSONObject(body).optJSONArray("queue");
         String statusBody = get("/api/queue/status", 3000);
-        boolean paused = statusBody != null && new JSONObject(statusBody).optBoolean("isPaused");
+        JSONObject status = statusBody == null ? new JSONObject() : new JSONObject(statusBody);
+        boolean paused = status.optBoolean("isPaused");
+        String engineHold = status.isNull("hold") ? null : status.optString("hold", null);
+        long now = System.currentTimeMillis();
+
+        if (library.isEmpty() || now - libraryFetched > 60_000) refreshLibraryPath();
+
+        // The songs already on the phone, so the engine can skip them.
+        boolean rules = rulesChanged;
+        rulesChanged = false;
+        if (rules || firstPoll || now - songsRefreshed > SONGS_EVERY || (songsDue > 0 && now >= songsDue)) {
+            songsRefreshed = now;
+            songsDue = 0;
+            DeviceSongs.refresh(this);
+        }
+
+        // Wi-Fi only, only while charging, low storage.
+        String reason = PhoneRules.holdReason(this, library, heldForStorage);
+        heldForStorage = reason != null && reason.startsWith("Storage");
+        if (!Objects.equals(reason, engineHold)) {
+            send("POST", "/api/tidepool/hold", new JSONObject().put("reason", reason == null ? JSONObject.NULL : reason).toString());
+            if (reason != null) remember("Downloads wait: " + reason);
+            else if (engineHold != null) remember("Downloads continue");
+        }
 
         int waiting = 0;
-        String active = null;
+        JSONObject active = null;
         boolean anyFinished = false;
-        Map<String, String> now = new HashMap<>();
+        Map<String, String> seen = new HashMap<>();
         List<JSONObject> done = new ArrayList<>();
         for (int i = 0; queue != null && i < queue.length(); i++) {
             JSONObject it = queue.getJSONObject(i);
             String id = it.optString("id");
-            String status = it.optString("status");
-            now.put(id, status);
-            switch (status) {
+            String st = it.optString("status");
+            seen.put(id, st);
+            switch (st) {
                 case "download":
                 case "processing":
-                    if (active == null) active = label(it);
+                    if (active == null) active = it;
                     break;
                 case "queue_download":
                 case "queue_processing":
@@ -390,9 +513,9 @@ public class TidepoolService extends Service {
                 case "finished":
                 case "error":
                     String before = lastStatus.get(id);
-                    if (!firstPoll && !status.equals(before)) {
+                    if (!firstPoll && !st.equals(before)) {
                         done.add(it);
-                        if (status.equals("finished")) anyFinished = true;
+                        if (st.equals("finished")) anyFinished = true;
                     }
                     break;
                 default:
@@ -400,27 +523,107 @@ public class TidepoolService extends Service {
             }
         }
         lastStatus.clear();
-        lastStatus.putAll(now);
+        lastStatus.putAll(seen);
         firstPoll = false;
 
-        boolean busy = !paused && (active != null || waiting > 0);
+        // Copies from Tidepool on the laptop.
+        String lapBody = get("/api/tidepool/laptop", 3000);
+        JSONObject lap = lapBody == null ? null : new JSONObject(lapBody);
+        boolean lapRunning = lap != null && lap.optBoolean("running");
+        if (laptopWasRunning && !lapRunning && lap != null) {
+            JSONObject last = lap.optJSONObject("last");
+            int copied = last == null ? 0 : last.optInt("copied");
+            if (copied > 0) {
+                anyFinished = true;
+                notifyLaptopCopied(copied, last.optLong("bytes"));
+            }
+        }
+        laptopWasRunning = lapRunning;
+
+        boolean busy = lapRunning || (!paused && reason == null && (active != null || waiting > 0));
         if (busy) acquireLocks();
         else releaseLocks();
 
-        String text;
-        if (active != null) {
-            text = "Downloading " + active + (waiting > 0 ? " · " + waiting + " more waiting" : "");
+        Shown shown = new Shown();
+        if (active != null && reason == null) {
+            shown.title = "Downloading " + label(active);
+            JSONObject p = active.optJSONObject("progress");
+            int cur = p == null ? 0 : p.optInt("current");
+            int total = p == null ? 0 : p.optInt("total");
+            List<String> parts = new ArrayList<>();
+            if (total > 1) parts.add("Track " + Math.min(cur + 1, total) + " of " + total);
+            if (waiting > 0) parts.add(waiting + " more waiting");
+            if ("processing".equals(active.optString("status"))) parts.add(0, "Finishing");
+            shown.text = parts.isEmpty() ? "Downloading…" : String.join(" · ", parts);
+            shown.max = total > 1 ? total : 0;
+            shown.progress = cur;
+            shown.indeterminate = total <= 1;
+            shown.pause = !paused;
+            shown.resume = paused;
+            shown.cancelId = active.optString("id");
+        } else if (lapRunning) {
+            JSONObject p = lap.optJSONObject("progress");
+            shown.title = "Copying songs from the laptop";
+            int doneN = p == null ? 0 : p.optInt("done");
+            int total = p == null ? 0 : p.optInt("total");
+            long bytesDone = p == null ? 0 : p.optLong("bytesDone");
+            long bytesTotal = p == null ? 0 : p.optLong("bytesTotal");
+            shown.text = total > 0 ? doneN + " of " + total + " songs · " + size(bytesDone) + " of " + size(bytesTotal) : "Looking for new songs…";
+            shown.max = bytesTotal > 0 ? 1000 : 0;
+            shown.progress = bytesTotal > 0 ? (int) (bytesDone * 1000 / bytesTotal) : 0;
+            shown.indeterminate = bytesTotal <= 0;
+        } else if (reason != null && (active != null || waiting > 0)) {
+            int n = waiting + (active != null ? 1 : 0);
+            shown.title = n == 1 ? "1 download waiting" : n + " downloads waiting";
+            shown.text = reason;
         } else if (paused && waiting > 0) {
-            text = "Paused · " + waiting + " waiting";
+            shown.title = "Paused";
+            shown.text = waiting + " waiting";
+            shown.resume = true;
         } else if (waiting > 0) {
-            text = waiting + " waiting";
+            shown.text = waiting + " waiting";
         } else {
-            text = getString(R.string.notif_ready);
+            shown.text = getString(R.string.notif_ready);
         }
-        updateServiceNotification(text);
+        show(shown);
 
         for (JSONObject it : done) notifyDone(it);
-        if (anyFinished) scanLibrary();
+        if (anyFinished) {
+            scanLibrary();
+            songsDue = System.currentTimeMillis() + 20_000; // after Android has indexed them
+        }
+    }
+
+    /** POST/DELETE for the notification buttons. */
+    private void control(String action, String id) {
+        try {
+            if (ACTION_PAUSE.equals(action)) send("POST", "/api/queue/pause", "{}");
+            else if (ACTION_RESUME.equals(action)) send("POST", "/api/queue/resume", "{}");
+            else if (ACTION_CANCEL.equals(action) && id != null) {
+                send("DELETE", "/api/remove", new JSONObject().put("id", id).toString());
+            }
+        } catch (Exception e) {
+            Log.w(TAG, "notification action failed", e);
+        }
+    }
+
+    private void refreshLibraryPath() {
+        String body = get("/api/settings", 3000);
+        if (body == null) return;
+        try {
+            JSONObject download = new JSONObject(body).optJSONObject("tiddl_config");
+            download = download == null ? null : download.optJSONObject("download");
+            String path = download == null ? "" : download.optString("download_path");
+            if (!path.isEmpty()) library = path;
+            libraryFetched = System.currentTimeMillis();
+        } catch (Exception e) {
+            Log.w(TAG, "reading settings failed", e);
+        }
+    }
+
+    private static String size(long bytes) {
+        if (bytes >= 1_000_000_000L) return String.format(Locale.US, "%.1f GB", bytes / 1e9);
+        return String.format(Locale.US, "%d MB", bytes / 1_000_000L);
     }
 
     private static String label(JSONObject it) {
@@ -445,6 +648,17 @@ public class TidepoolService extends Service {
         getSystemService(NotificationManager.class).notify(("item-" + it.optString("id")).hashCode(), n);
     }
 
+    private void notifyLaptopCopied(int songs, long bytes) {
+        Notification n = new Notification.Builder(this, CHANNEL_DOWNLOADS)
+                .setSmallIcon(R.drawable.ic_stat_tidepool)
+                .setContentTitle(songs == 1 ? "Copied 1 song from the laptop" : "Copied " + songs + " songs from the laptop")
+                .setContentText(size(bytes) + " · in your library")
+                .setContentIntent(openApp())
+                .setAutoCancel(true)
+                .build();
+        getSystemService(NotificationManager.class).notify(4, n);
+    }
+
     /**
      * Ask Android to index songs written since the last scan, so music players
      * that read Android's media library list them without a manual rescan.
@@ -453,12 +667,8 @@ public class TidepoolService extends Service {
         long since = lastScan - 120_000;
         lastScan = System.currentTimeMillis();
         try {
-            String body = get("/api/settings", 3000);
-            if (body == null) return;
-            JSONObject download = new JSONObject(body).optJSONObject("tiddl_config");
-            download = download == null ? null : download.optJSONObject("download");
-            String path = download == null ? "" : download.optString("download_path");
-            File root = new File(path);
+            if (library.isEmpty()) refreshLibraryPath();
+            File root = new File(library);
             if (!root.isAbsolute() || !root.isDirectory()) return;
             List<String> files = new ArrayList<>();
             collect(root, since, files, 0);
@@ -490,30 +700,68 @@ public class TidepoolService extends Service {
 
     // ---- Notifications and locks -------------------------------------------
 
+    /** What the ongoing notification shows. */
+    private static final class Shown {
+        String title;
+        String text = "";
+        int max;
+        int progress;
+        boolean indeterminate;
+        boolean pause;
+        boolean resume;
+        String cancelId;
+
+        String key() {
+            return title + "|" + text + "|" + max + "|" + progress + "|" + indeterminate + "|" + pause + "|" + resume + "|" + cancelId;
+        }
+    }
+
     private PendingIntent openApp() {
         Intent i = new Intent(this, MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_SINGLE_TOP);
         return PendingIntent.getActivity(this, 0, i, PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
     }
 
-    private Notification buildServiceNotification(String text) {
-        Intent stop = new Intent(this, TidepoolService.class).setAction(ACTION_STOP);
-        PendingIntent stopPi = PendingIntent.getService(this, 1, stop, PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
+    private Notification.Action action(String label, String action, int request, String id) {
+        Intent i = new Intent(this, TidepoolService.class).setAction(action);
+        if (id != null) i.putExtra(EXTRA_ID, id);
+        PendingIntent pi = PendingIntent.getService(this, request, i, PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
+        return new Notification.Action.Builder(null, label, pi).build();
+    }
+
+    private Notification buildServiceNotification(Shown s) {
         Notification.Builder b = new Notification.Builder(this, CHANNEL_SERVICE)
                 .setSmallIcon(R.drawable.ic_stat_tidepool)
-                .setContentTitle(getString(R.string.app_name))
-                .setContentText(text)
+                .setContentTitle(s.title == null ? getString(R.string.app_name) : s.title)
+                .setContentText(s.text)
                 .setContentIntent(openApp())
                 .setOngoing(true)
-                .setOnlyAlertOnce(true)
-                .addAction(new Notification.Action.Builder(null, getString(R.string.notif_stop), stopPi).build());
+                .setOnlyAlertOnce(true);
+        if (s.max > 0 || s.indeterminate) b.setProgress(s.max, s.progress, s.indeterminate);
+        if (s.pause) b.addAction(action(getString(R.string.notif_pause), ACTION_PAUSE, 3, null));
+        if (s.resume) b.addAction(action(getString(R.string.notif_resume), ACTION_RESUME, 4, null));
+        if (s.cancelId != null) b.addAction(action(getString(R.string.notif_cancel), ACTION_CANCEL, 5, s.cancelId));
+        b.addAction(action(getString(R.string.notif_stop), ACTION_STOP, 1, null));
         if (Build.VERSION.SDK_INT >= 31) b.setForegroundServiceBehavior(Notification.FOREGROUND_SERVICE_IMMEDIATE);
         return b.build();
     }
 
-    private synchronized void updateServiceNotification(String text) {
-        if (stopping || text.equals(shownText)) return;
-        shownText = text;
-        getSystemService(NotificationManager.class).notify(NOTIF_SERVICE, buildServiceNotification(text));
+    private Notification buildServiceNotification(String text) {
+        Shown s = new Shown();
+        s.text = text;
+        return buildServiceNotification(s);
+    }
+
+    private void updateServiceNotification(String text) {
+        Shown s = new Shown();
+        s.text = text;
+        show(s);
+    }
+
+    private synchronized void show(Shown s) {
+        String key = s.key();
+        if (stopping || key.equals(shownKey)) return;
+        shownKey = key;
+        getSystemService(NotificationManager.class).notify(NOTIF_SERVICE, buildServiceNotification(s));
     }
 
     private void acquireLocks() {
@@ -556,6 +804,35 @@ public class TidepoolService extends Service {
             }
         } catch (IOException e) {
             return null;
+        } finally {
+            if (c != null) c.disconnect();
+        }
+    }
+
+    /** POST or DELETE a JSON body (or none); true when the engine answered 2xx. */
+    boolean send(String method, String path, String json) {
+        HttpURLConnection c = null;
+        try {
+            c = (HttpURLConnection) new URL(BASE + path).openConnection();
+            c.setConnectTimeout(3000);
+            c.setReadTimeout(10000);
+            c.setRequestMethod(method);
+            String key = apiKey();
+            if (!key.isEmpty()) c.setRequestProperty("X-Api-Key", key);
+            if (json != null) {
+                byte[] bytes = json.getBytes(StandardCharsets.UTF_8);
+                c.setDoOutput(true);
+                c.setRequestProperty("Content-Type", "application/json");
+                c.setFixedLengthStreamingMode(bytes.length);
+                try (OutputStream out = c.getOutputStream()) {
+                    out.write(bytes);
+                }
+            }
+            int code = c.getResponseCode();
+            return code >= 200 && code < 300;
+        } catch (IOException e) {
+            Log.w(TAG, method + " " + path + " failed", e);
+            return false;
         } finally {
             if (c != null) c.disconnect();
         }

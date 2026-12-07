@@ -5,10 +5,13 @@
 
 mod auth;
 mod config;
+mod device_songs;
 #[cfg_attr(not(target_os = "android"), allow(dead_code))]
 mod direct_dns;
 mod download;
 mod history;
+#[cfg_attr(not(target_os = "android"), allow(dead_code))]
+mod laptop;
 mod paths;
 mod phone;
 mod queue;
@@ -135,6 +138,8 @@ async fn run(args: Args, paths: paths::Paths) -> Result<()> {
 
     let phone = phone::Phone::load(paths.root.join("phone.json"), config.clone());
     phone.start().await;
+    let laptop = laptop::Laptop::load(paths.root.join("laptop.json"), http.clone(), config.clone(), queue.clone());
+    laptop.start();
 
     let security = server::security::Security::new(&paths.root, paths.api_key_file.clone());
     if security.auth_active() {
@@ -152,6 +157,7 @@ async fn run(args: Args, paths: paths::Paths) -> Result<()> {
         history,
         sync,
         phone,
+        laptop,
         security,
         base_path: base_path.clone(),
         startup_output: output.join("\n"),

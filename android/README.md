@@ -34,6 +34,28 @@ Later builds install over the old one and keep your login and queue.
   Nokia, Tecno/Infinix), Tidepool then opens the right pages: on Xiaomi,
   **Battery saver > No restrictions** and **Autostart > on**. Settings > Keep
   running in the background shows the state and runs this again.
+- **The notification shows progress** (track 3 of 12, or the laptop copy)
+  with **Pause**, **Resume** and **Cancel** buttons.
+- **On this phone** (Settings > Downloads, below the download settings):
+  - **Wi-Fi only** (on at first): downloads wait on mobile data. Works with
+    Tailscale on: Tidepool looks at the networks under the VPN.
+  - **Only while charging** (off at first).
+  - **Pause when storage is low**: downloads wait below 1 GB free where the
+    library is, and go on above 1.5 GB.
+  - **Skip songs already on the phone**: Tidepool reads Android's music
+    library (every folder, phone and SD card) and skips a Tidal song with the
+    same title, artist and length. The list is refreshed every 30 minutes and
+    after downloads.
+  - **Watched playlists** are checked every day at 3 AM; an alarm wakes the
+    phone for it, also after a restart.
+  - Waiting items say why in the queue (for example "Waiting for Wi-Fi").
+- **New songs from the laptop:** copies what Tidepool on the laptop
+  downloaded, over Tailscale, instead of downloading it again. On the laptop
+  turn on Phone sync (phone icon at the top) and enter its Tailscale address
+  and password in the app. "Copy new songs now" or "Check by itself" (every
+  hour by default). Songs already on the phone are skipped; a first copy over
+  5 GB asks first. Needs the laptop on the same Tidepool version (for the
+  list of songs this phone lacks); older laptops still work, a bit slower.
 
 Not on Android: Phone sync (the phone is the library) and ffmpeg (music
 videos are saved as `.ts`; songs don't need it).
@@ -47,7 +69,11 @@ videos are saved as `.ts`; songs don't need it).
   library folder, the one place an app may start programs from.
 - `TidepoolService` (a foreground service) starts it on 127.0.0.1:8484 with
   its data in the app's private storage, restarts it if it crashes, watches
-  the queue for notifications, and holds wake/Wi-Fi locks while busy.
+  the queue for notifications, and holds wake/Wi-Fi locks while busy. It
+  turns the phone rules (`PhoneRules`) into a hold on the queue
+  (`POST /api/tidepool/hold`), writes Android's song list for the engine
+  (`DeviceSongs`, env `TIDEPOOL_DEVICE_SONGS`), and sets the 3 AM alarm
+  (`DailyCheck`).
 - `MainActivity` shows the web UI in a WebView. Links to other sites open in
   the browser. `window.TidepoolAndroid.musicFolders()` gives the UI the
   folder suggestions; the UI hides desktop-only parts when it sees it.

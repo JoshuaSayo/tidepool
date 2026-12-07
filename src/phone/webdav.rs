@@ -26,6 +26,10 @@ use crate::server::security::same;
 /// Characters kept as-is in hrefs (RFC 3986 unreserved).
 const SEGMENT: &AsciiSet = &NON_ALPHANUMERIC.remove(b'-').remove(b'_').remove(b'.').remove(b'~');
 
+/// JSON list of the songs this device doesn't have yet (for Tidepool for
+/// Android). Hidden names never come from the library, so this can't clash.
+pub const WAITING_PATH: &str = "/.tidepool-waiting";
+
 pub fn router(phone: Arc<Phone>) -> Router {
     Router::new().fallback(handle).with_state(phone)
 }
@@ -231,6 +235,15 @@ async fn handle(State(phone): State<Arc<Phone>>, ConnectInfo(addr): ConnectInfo<
     }
     let ua = req.headers().get(header::USER_AGENT).and_then(|v| v.to_str().ok()).unwrap_or_default().to_string();
     let device = phone.seen(ip, &ua).await;
+    if req.uri().path() == WAITING_PATH && req.method() == Method::GET {
+        let files: Vec<serde_json::Value> = phone
+            .waiting_for(device.as_deref())
+            .await
+            .into_iter()
+            .map(|f| serde_json::json!({ "path": f.rel, "size": f.size, "mtime": f.mtime }))
+            .collect();
+        return axum::Json(serde_json::json!({ "files": files })).into_response();
+    }
     let root = phone.library_root().await;
     let Some(segs) = segments(req.uri().path()) else { return text(StatusCode::NOT_FOUND, "Not found") };
     let path = segs.iter().fold(root.clone(), |p, s| p.join(s));
@@ -363,7 +376,7 @@ async fn dir_page(path: &Path, segs: &[String]) -> Response {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::config::TiddlConfig;
     use tokio::sync::RwLock;
@@ -399,7 +412,7 @@ mod tests {
         assert_eq!(parse_range("items=1-2", 100), Ok(None));
     }
 
-    async fn server(lib: &Path, data: &Path) -> (Arc<Phone>, String) {
+    pub(crate) async fn server(lib: &Path, data: &Path) -> (Arc<Phone>, String) {
         let mut cfg = TiddlConfig::default();
         cfg.download.download_path = lib.display().to_string();
         let phone = Phone::load(data.join("phone.json"), Arc::new(RwLock::new(cfg)));

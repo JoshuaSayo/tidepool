@@ -55,6 +55,15 @@ login=$(curl -sN -m 25 http://127.0.0.1:8484/api/run-token | head -n 3)
 echo "login stream: $login"
 echo "$login" | grep -q "link.tidal.com\|https://" || fail "could not reach Tidal from the device"
 
+# The phone rules reach the engine as a hold (null, or why downloads wait,
+# e.g. "Waiting for Wi-Fi" when the emulator's network counts as metered).
+sleep 6
+status=$(curl -sf -m 5 http://127.0.0.1:8484/api/queue/status) || fail "/api/queue/status"
+echo "queue status: $status"
+echo "$status" | grep -q '"hold"' || fail "queue status has no hold"
+curl -sf -m 5 http://127.0.0.1:8484/api/tidepool/laptop >/dev/null || fail "/api/tidepool/laptop"
+adb shell dumpsys notification --noredact 2>/dev/null | grep -A40 "pkg=io.github.joshuasayo.tidepool" | grep -E "android\.(title|text)=" | head -n 4 || true
+
 # The app's own screen, once the page has rendered.
 sleep 6
 adb exec-out screencap -p > dist/android-screenshot.png || true

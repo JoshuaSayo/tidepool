@@ -431,5 +431,20 @@ public class MainActivity extends Activity {
         public void fixBackground() {
             main.post(() -> setUpBackgroundRunning(true));
         }
+
+        /** `{ wifiOnly, chargingOnly, skipOnPhone, storageGuard, songsOnPhone, network: offline|mobile|wifi, charging }` */
+        @JavascriptInterface
+        public String phoneSettings() {
+            return PhoneRules.json(MainActivity.this, DeviceSongs.count());
+        }
+
+        @JavascriptInterface
+        public String setPhoneSetting(String key, boolean on) {
+            if (PhoneRules.known(key)) {
+                PhoneRules.set(MainActivity.this, key, on);
+                TidepoolService.rulesChanged();
+            }
+            return phoneSettings();
+        }
     }
 }

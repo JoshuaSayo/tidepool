@@ -376,6 +376,35 @@ pub async fn not_implemented() -> Response {
         .into_response()
 }
 
+// ---- Android (Tidepool only) ----
+
+/// `{ "reason": "Waiting for Wi-Fi" }` holds downloads, `{ "reason": null }` releases them.
+pub async fn hold(State(st): State<Arc<AppState>>, raw: Bytes) -> ApiResult {
+    let map = body(&raw, &[])?;
+    let reason = map.get("reason").and_then(Value::as_str).map(str::to_string);
+    st.queue.set_hold(reason).await;
+    Ok(Json(st.queue.status().await).into_response())
+}
+
+pub async fn laptop_status(State(st): State<Arc<AppState>>) -> Json<Value> {
+    Json(st.laptop.status())
+}
+
+/// `{ enabled, url, password, intervalMinutes }`, any of them.
+pub async fn laptop_settings(State(st): State<Arc<AppState>>, raw: Bytes) -> ApiResult {
+    let map = body(&raw, &[])?;
+    st.laptop.update(&map);
+    Ok(Json(st.laptop.status()).into_response())
+}
+
+/// Copy now; `{ "confirm": true }` allows a big first copy.
+pub async fn laptop_sync(State(st): State<Arc<AppState>>, raw: Bytes) -> ApiResult {
+    let map = if raw.is_empty() { Default::default() } else { body(&raw, &[])? };
+    let confirm = map.get("confirm").and_then(Value::as_bool).unwrap_or(false);
+    st.laptop.run_now(confirm);
+    Ok(Json(st.laptop.status()).into_response())
+}
+
 // ---- Phone sync (Tidepool only) ----
 
 pub async fn phone_status(State(st): State<Arc<AppState>>) -> Json<Value> {

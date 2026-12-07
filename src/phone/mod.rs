@@ -347,6 +347,17 @@ impl Phone {
         files
     }
 
+    /// Songs this device doesn't have yet, newest first; every song when the
+    /// device isn't tracked. Tidepool for Android pulls these.
+    pub async fn waiting_for(&self, device: Option<&str>) -> Vec<LibFile> {
+        let lib = self.library().await;
+        let saved = self.saved.lock().unwrap().clone();
+        let dev = device.and_then(|k| saved.devices.get(k));
+        let mut out: Vec<LibFile> = lib.iter().filter(|f| is_media(&f.rel) && !dev.is_some_and(|d| d.has(f))).cloned().collect();
+        out.sort_by_key(|f| std::cmp::Reverse(f.mtime));
+        out
+    }
+
     /// Everything the phone page shows.
     pub async fn status(&self) -> Value {
         let saved = self.saved.lock().unwrap().clone();

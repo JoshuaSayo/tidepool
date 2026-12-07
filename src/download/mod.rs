@@ -431,6 +431,13 @@ impl Engine {
             self.log(format!("Skipping '{}' due to video filter set to 'only'", t.title));
             return Ok(None);
         }
+        if self.cfg.download.skip_existing {
+            if let Some(song) = crate::device_songs::current().and_then(|idx| idx.find(t).cloned()) {
+                self.counters.existing.fetch_add(1, Ordering::Relaxed);
+                self.log(format!("⏭️ Already on this phone: {} → {}", t.title, song.path));
+                return Ok(None);
+            }
+        }
 
         // tiddl skipped tracks that have an Atmos mix when the filter is "none";
         // asking for stereo downloads them in stereo instead.

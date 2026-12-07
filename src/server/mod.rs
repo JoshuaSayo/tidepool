@@ -33,6 +33,7 @@ pub struct AppState {
     pub history: Arc<History>,
     pub sync: Arc<SyncList>,
     pub phone: Arc<crate::phone::Phone>,
+    pub laptop: Arc<crate::laptop::Laptop>,
     pub security: security::Security,
     /// `URL_BASE`, normalised to `""` or `/something`.
     pub base_path: String,
@@ -107,6 +108,9 @@ pub fn router(state: Arc<AppState>) -> Router {
         .route("/api/api-key", get(r::api_key))
         .route("/api/api-key/regenerate", post(r::api_key_regenerate))
         .route("/api/stream/sign/{id}", get(proxy::stream_sign))
+        .route("/api/tidepool/hold", post(r::hold))
+        .route("/api/tidepool/laptop", get(r::laptop_status).post(r::laptop_settings))
+        .route("/api/tidepool/laptop/sync", post(r::laptop_sync))
         .route("/api/tidepool/phone", get(r::phone_status).post(r::phone_settings))
         .route("/api/tidepool/phone/devices/{key}", delete(r::phone_forget))
         .route("/api/tidepool/phone/devices/{key}/up-to-date", post(r::phone_up_to_date))
