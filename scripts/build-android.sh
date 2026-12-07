@@ -3,7 +3,7 @@
 #
 # Needs: Rust with the Android targets (rustup target add aarch64-linux-android
 # x86_64-linux-android), the Android SDK (ANDROID_HOME) and NDK
-# (ANDROID_NDK_HOME), and JDK 17+. The web UI must be built first
+# (ANDROID_NDK_HOME), and JDK 17 to 24 (for Gradle 8.14). The web UI must be built first
 # (pnpm install && pnpm build in ui/), as for the desktop build.
 #
 # Options (environment):

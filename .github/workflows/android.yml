@@ -61,7 +61,9 @@ jobs:
           set -o pipefail
           export ANDROID_NDK_HOME="${ANDROID_NDK_HOME:-$ANDROID_NDK_LATEST_HOME}"
           echo "NDK: $ANDROID_NDK_HOME"
-          java -version
+          # Gradle 8.14 runs on JDK 17-24; the runner's default may be newer.
+          export JAVA_HOME="${JAVA_HOME_21_X64:-${JAVA_HOME_17_X64:-$JAVA_HOME}}"
+          "$JAVA_HOME/bin/java" -version
           scripts/build-android.sh 2>&1 | tee build.log
       - name: Report the build error
         if: failure()

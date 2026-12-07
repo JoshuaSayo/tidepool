@@ -53,7 +53,7 @@ videos are saved as `.ts`; songs don't need it).
 ## Build
 
 Needs Rust (`rustup target add aarch64-linux-android x86_64-linux-android`),
-the Android SDK and NDK, JDK 17+, and the web UI built in `ui/dist`:
+the Android SDK and NDK, JDK 17 to 24, and the web UI built in `ui/dist`:
 
 ```sh
 cd ui && pnpm install && pnpm build && cd ..
