@@ -22,6 +22,13 @@ fail() {
 }
 
 adb wait-for-device
+# A freshly booted emulator can still be bringing its network up: wait for a
+# default network, so the Tidal check below tests Tidepool, not the emulator.
+for _ in $(seq 1 90); do
+  adb shell dumpsys connectivity 2>/dev/null | grep -q "Active default network: [0-9]" && break
+  sleep 1
+done
+adb shell dumpsys connectivity 2>/dev/null | grep -m1 "Active default network" || true
 adb install -r -g "$apk" || fail "install"
 adb shell appops set --uid "$pkg" MANAGE_EXTERNAL_STORAGE allow || fail "grant all files access"
 adb shell pm grant "$pkg" android.permission.POST_NOTIFICATIONS || true
@@ -51,9 +58,15 @@ esac
 
 # The Tidal login starts with a request to auth.tidal.com: a link in the first
 # message means DNS and TLS work on the device.
-login=$(curl -sN -m 25 http://127.0.0.1:8484/api/run-token | head -n 3)
-echo "login stream: $login"
-echo "$login" | grep -q "link.tidal.com\|https://" || fail "could not reach Tidal from the device"
+# Tried three times, in case the emulator's network is still settling.
+for attempt in 1 2 3; do
+  login=$(curl -sN -m 25 http://127.0.0.1:8484/api/run-token | head -n 3)
+  echo "login stream ($attempt): $login"
+  echo "$login" | grep -q "link.tidal.com\|https://" && break
+  [ "$attempt" = 3 ] && fail "could not reach Tidal from the device"
+  adb shell dumpsys connectivity 2>/dev/null | grep -m1 "Active default network" || true
+  sleep 15
+done
 
 # The phone rules reach the engine as a hold (null, or why downloads wait,
 # e.g. "Waiting for Wi-Fi" when the emulator's network counts as metered).

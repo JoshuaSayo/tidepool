@@ -100,13 +100,19 @@ impl reqwest::dns::Resolve for Resolver {
                     Ok(_) => system_err = "no addresses".into(),
                     Err(e) => system_err = e.to_string(),
                 }
-                me.state.lock().unwrap().system_broken_until = Some(now + SKIP_SYSTEM_FOR);
             }
 
             match crate::direct_dns::lookup(&host, &me.servers).await {
                 Ok(ips) => {
                     tracing::debug!("Looked up {host} with plain DNS (Android's resolver: {system_err})");
-                    me.state.lock().unwrap().cache.insert(host, (now, ips.clone()));
+                    let mut st = me.state.lock().unwrap();
+                    // Android's resolver failed where plain DNS works: skip it
+                    // for a while. (When both fail, e.g. with no network yet,
+                    // the next lookup tries Android's resolver again.)
+                    if !skip_system {
+                        st.system_broken_until = Some(now + SKIP_SYSTEM_FOR);
+                    }
+                    st.cache.insert(host, (now, ips.clone()));
                     Ok(addrs(ips))
                 }
                 Err(e) => {
