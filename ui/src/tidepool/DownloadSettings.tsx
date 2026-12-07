@@ -21,6 +21,7 @@ import {
 import { useApiFetcher } from "src/provider/ApiFetcherProvider";
 import { useConfigProvider } from "src/provider/ConfigProvider";
 
+import { androidMusicFolders, isAndroidApp } from "./android";
 import { notificationsEnabled, setNotificationsEnabled } from "./Extras";
 import { tide } from "./theme";
 import { getTomlValue, setTomlValue } from "./tomlEdit";
@@ -107,6 +108,8 @@ export function DownloadSettings() {
   const [saved, setSaved] = useState(false);
   const [error, setError] = useState<string>();
   const [notify, setNotify] = useState(notificationsEnabled());
+  const android = isAndroidApp();
+  const folders = useMemo(() => androidMusicFolders(), []);
 
   const read = useCallback((toml: string): Values => {
     const out = {} as Values;
@@ -307,31 +310,58 @@ export function DownloadSettings() {
         </TextField>
       </Row>
 
-      <Row title="Library folder" hint="Where finished downloads go.">
-        <TextField
-          fullWidth
-          size="small"
-          value={String(values.path)}
-          onChange={(e) => set("path", e.target.value)}
-          slotProps={{ htmlInput: { spellCheck: false } }}
-        />
-      </Row>
-
-      <Row title="Notifications" hint="A desktop notification when a download finishes or fails. Stored in this browser.">
-        <Stack direction="row" sx={{ alignItems: "center" }}>
-          <Switch
-            checked={notify}
-            onChange={async (e) => {
-              const on = e.target.checked;
-              const ok = await setNotificationsEnabled(on);
-              setNotify(on && ok);
-            }}
+      <Row
+        title="Library folder"
+        hint={android ? "Where finished downloads go. Music players find songs in any folder on the phone or SD card." : "Where finished downloads go."}
+      >
+        <Stack spacing={1} sx={{ width: "100%" }}>
+          <TextField
+            fullWidth
+            size="small"
+            value={String(values.path)}
+            onChange={(e) => set("path", e.target.value)}
+            slotProps={{ htmlInput: { spellCheck: false } }}
           />
-          <Typography variant="body2" sx={{ display: "flex", alignItems: "center", gap: 0.5 }}>
-            <NotificationsActive fontSize="small" sx={{ color: "text.secondary" }} /> Tell me when downloads finish
-          </Typography>
+          {folders.length > 0 && (
+            <Stack direction="row" sx={{ flexWrap: "wrap", gap: 1 }}>
+              {folders.map((f) => (
+                <Chip
+                  key={f.path}
+                  label={f.label}
+                  size="small"
+                  variant={values.path === f.path ? "filled" : "outlined"}
+                  color={values.path === f.path ? "primary" : "default"}
+                  onClick={() => set("path", f.path)}
+                />
+              ))}
+            </Stack>
+          )}
         </Stack>
       </Row>
+
+      {android ? (
+        <Row title="Notifications" hint="The Tidepool app tells you when a download finishes or fails, even when it's closed.">
+          <Typography variant="body2" sx={{ display: "flex", alignItems: "center", gap: 0.5 }}>
+            <NotificationsActive fontSize="small" sx={{ color: "text.secondary" }} /> Handled by Android
+          </Typography>
+        </Row>
+      ) : (
+        <Row title="Notifications" hint="A desktop notification when a download finishes or fails. Stored in this browser.">
+          <Stack direction="row" sx={{ alignItems: "center" }}>
+            <Switch
+              checked={notify}
+              onChange={async (e) => {
+                const on = e.target.checked;
+                const ok = await setNotificationsEnabled(on);
+                setNotify(on && ok);
+              }}
+            />
+            <Typography variant="body2" sx={{ display: "flex", alignItems: "center", gap: 0.5 }}>
+              <NotificationsActive fontSize="small" sx={{ color: "text.secondary" }} /> Tell me when downloads finish
+            </Typography>
+          </Stack>
+        </Row>
+      )}
 
       {changed.length > 0 && (
         <Stack

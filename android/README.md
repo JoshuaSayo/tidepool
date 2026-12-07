@@ -1,0 +1,72 @@
+# Tidepool for Android
+
+The same Tidepool as on the desktop, running on the phone: songs download
+straight into the phone's Music folder or its SD card, where music players
+(Resonada, Poweramp, Symfonium...) find them.
+
+## Install
+
+1. On the phone, open the repository's **Releases** page and download
+   `tidepool-android.apk` from **Tidepool for Android (preview)**.
+2. Open it. Android asks to allow installs from your browser: allow it once.
+3. Open Tidepool. It asks for **All files access**: turn it on for Tidepool,
+   then go back. This is what lets it write into Music folders and SD cards.
+4. Sign in to Tidal as on the desktop (the link opens in your browser).
+
+Later builds install over the old one and keep your login and queue.
+
+## Using it
+
+- **Share a Tidal link to Tidepool** from the Tidal app or a browser to open
+  that album, playlist, track, artist or mix in Tidepool.
+- **Library folder:** on first start Tidepool picks `Music/Tidepool` on the SD
+  card when there is one, else on the phone. Change it in Settings; the chips
+  under the folder name list the Music folders on the phone and SD card.
+- **Downloads keep going with the app closed.** Tidepool shows a notification
+  while it runs; it keeps the phone and Wi-Fi awake only while something is
+  downloading. Tap **Stop** on that notification to quit it completely.
+- When an item finishes you get a notification, and Android's media library is
+  told about the new songs so players list them right away.
+- Xiaomi/Redmi phones: if downloads stop with the screen off, set Tidepool's
+  battery saver to **No restrictions** (Settings > Apps > Tidepool > Battery
+  saver).
+
+Not on Android: Phone sync (the phone is the library) and ffmpeg (music
+videos are saved as `.ts`; songs don't need it).
+
+## How it works
+
+`android/` is a small Java app with no dependencies beyond Android itself:
+
+- The Rust program is built for Android and packaged as
+  `lib/<abi>/libtidepool.so`, so Android extracts it to the app's native
+  library folder, the one place an app may start programs from.
+- `TidepoolService` (a foreground service) starts it on 127.0.0.1:8484 with
+  its data in the app's private storage, restarts it if it crashes, watches
+  the queue for notifications, and holds wake/Wi-Fi locks while busy.
+- `MainActivity` shows the web UI in a WebView. Links to other sites open in
+  the browser. `window.TidepoolAndroid.musicFolders()` gives the UI the
+  folder suggestions; the UI hides desktop-only parts when it sees it.
+- On Android the engine trusts the system's CA certificates (from
+  `/apex/com.android.conscrypt/cacerts` or `/system/etc/security/cacerts`).
+
+## Build
+
+Needs Rust (`rustup target add aarch64-linux-android x86_64-linux-android`),
+the Android SDK and NDK, JDK 17 to 24, and the web UI built in `ui/dist`:
+
+```sh
+cd ui && pnpm install && pnpm build && cd ..
+ANDROID_NDK_HOME=/path/to/ndk scripts/build-android.sh   # dist/tidepool-android.apk
+scripts/android-smoke-test.sh                            # with an emulator or phone attached
+```
+
+`.github/workflows/android.yml` does this on every push, tests the APK in an
+Android 15 emulator, and publishes it on the `android-preview` prerelease.
+
+**Signing:** without a key of your own, APKs are signed with
+`android/preview.keystore`. Its password (`tidepool-preview`) is public on
+purpose, so every build can update the last one. For a private key, add the
+repository secrets `ANDROID_KEYSTORE_BASE64` (the keystore, base64, key alias
+`tidepool`) and `ANDROID_KEYSTORE_PASSWORD`. Switching keys means uninstalling
+the preview once.

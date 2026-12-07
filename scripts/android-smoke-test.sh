@@ -1,0 +1,60 @@
+#!/usr/bin/env bash
+# Installs dist/tidepool-android.apk on a running emulator (or phone) and checks
+# that the engine starts, serves the web UI, can reach Tidal over TLS, and
+# picked a library folder. Leaves a screenshot in dist/android-screenshot.png.
+set -uo pipefail
+cd "$(dirname "$0")/.."
+exec > >(tee smoke.log) 2>&1
+pkg=io.github.joshuasayo.tidepool
+apk=dist/tidepool-android.apk
+fail() {
+  echo "--- logcat"
+  adb logcat -d -s Tidepool:V AndroidRuntime:E | tail -n 30
+  adb logcat -d | grep -i "tidepool" | grep -v " Tidepool:" | tail -n 8
+  echo "--- state"
+  adb shell appops get --uid "$pkg" MANAGE_EXTERNAL_STORAGE
+  adb shell ps -A | grep -i tidepool
+  adb shell dumpsys activity services "$pkg" | grep -E "ServiceRecord|isForeground|startRequested" | head -n 6
+  adb shell uiautomator dump /sdcard/ui.xml >/dev/null 2>&1 &&
+    adb shell cat /sdcard/ui.xml | grep -o 'text="[^"]\+"' | head -n 12
+  echo "FAIL: $*"
+  exit 1
+}
+
+adb wait-for-device
+adb install -r -g "$apk" || fail "install"
+adb shell appops set --uid "$pkg" MANAGE_EXTERNAL_STORAGE allow || fail "grant all files access"
+adb shell pm grant "$pkg" android.permission.POST_NOTIFICATIONS || true
+adb shell am start -W -n "$pkg/.MainActivity" || fail "start activity"
+adb forward tcp:8484 tcp:8484
+
+ok=
+for _ in $(seq 1 60); do
+  if curl -sf -m 2 http://127.0.0.1:8484/api/is-auth-active >/dev/null; then ok=1; break; fi
+  sleep 1
+done
+[ -n "$ok" ] || fail "engine did not answer on port 8484"
+echo "engine answers"
+
+curl -sf -m 5 http://127.0.0.1:8484/ | grep -qi "<html" || fail "web UI not served"
+echo "web UI served"
+
+settings=$(curl -sf -m 5 http://127.0.0.1:8484/api/settings) || fail "/api/settings"
+library=$(echo "$settings" | python3 -c 'import json,sys; print(json.load(sys.stdin)["tiddl_config"]["download"]["download_path"])')
+echo "library folder: $library"
+case "$library" in
+  /storage/*/Music/Tidepool) ;;
+  *) fail "unexpected library folder $library" ;;
+esac
+
+# The Tidal login starts with a request to auth.tidal.com: a link in the first
+# message means DNS and TLS work on the device.
+login=$(curl -sN -m 25 http://127.0.0.1:8484/api/run-token | head -n 3)
+echo "login stream: $login"
+echo "$login" | grep -q "link.tidal.com\|https://" || fail "could not reach Tidal from the device"
+
+# The app's own screen, once the page has rendered.
+sleep 6
+adb exec-out screencap -p > dist/android-screenshot.png || true
+adb logcat -d -s Tidepool:V | tail -n 30
+echo "PASS"
