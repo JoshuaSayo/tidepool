@@ -26,6 +26,10 @@ use crate::server::security::same;
 /// Characters kept as-is in hrefs (RFC 3986 unreserved).
 const SEGMENT: &AsciiSet = &NON_ALPHANUMERIC.remove(b'-').remove(b'_').remove(b'.').remove(b'~');
 
+/// JSON list of the songs this device doesn't have yet (for Tidepool for
+/// Android). Hidden names never come from the library, so this can't clash.
+pub const WAITING_PATH: &str = "/.tidepool-waiting";
+
 pub fn router(phone: Arc<Phone>) -> Router {
     Router::new().fallback(handle).with_state(phone)
 }
@@ -231,6 +235,15 @@ async fn handle(State(phone): State<Arc<Phone>>, ConnectInfo(addr): ConnectInfo<
     }
     let ua = req.headers().get(header::USER_AGENT).and_then(|v| v.to_str().ok()).unwrap_or_default().to_string();
     let device = phone.seen(ip, &ua).await;
+    if req.uri().path() == WAITING_PATH && req.method() == Method::GET {
+        let files: Vec<serde_json::Value> = phone
+            .waiting_for(device.as_deref())
+            .await
+            .into_iter()
+            .map(|f| serde_json::json!({ "path": f.rel, "size": f.size, "mtime": f.mtime }))
+            .collect();
+        return axum::Json(serde_json::json!({ "files": files })).into_response();
+    }
     let root = phone.library_root().await;
     let Some(segs) = segments(req.uri().path()) else { return text(StatusCode::NOT_FOUND, "Not found") };
     let path = segs.iter().fold(root.clone(), |p, s| p.join(s));
@@ -325,6 +338,48 @@ async fn get(phone: &Arc<Phone>, device: Option<&str>, head: bool, range: Option
     res.body(Body::from_stream(stream)).unwrap()
 }
 
+/// A local file (not through the share), with ranges for seeking: used to
+/// preview old songs in "Upgrade old songs".
+pub async fn serve_file(path: &Path, headers: &axum::http::HeaderMap) -> Response {
+    let Ok(meta) = tokio::fs::metadata(path).await else { return text(StatusCode::NOT_FOUND, "Not found") };
+    if !meta.is_file() {
+        return text(StatusCode::NOT_FOUND, "Not found");
+    }
+    let len = meta.len();
+    let range = match headers.get(header::RANGE).and_then(|v| v.to_str().ok()) {
+        Some(v) => match parse_range(v, len) {
+            Ok(r) => r,
+            Err(()) => {
+                return Response::builder()
+                    .status(StatusCode::RANGE_NOT_SATISFIABLE)
+                    .header(header::CONTENT_RANGE, format!("bytes */{len}"))
+                    .body(Body::empty())
+                    .unwrap()
+            }
+        },
+        None => None,
+    };
+    let (start, end) = range.unwrap_or((0, len.saturating_sub(1)));
+    let count = if len == 0 { 0 } else { end - start + 1 };
+    let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+    let mut file = match tokio::fs::File::open(path).await {
+        Ok(f) => f,
+        Err(e) => return text(StatusCode::INTERNAL_SERVER_ERROR, &format!("Could not read the file: {e}")),
+    };
+    if start > 0 && file.seek(SeekFrom::Start(start)).await.is_err() {
+        return text(StatusCode::INTERNAL_SERVER_ERROR, "Could not read the file");
+    }
+    let mut res = Response::builder()
+        .status(if range.is_some() { StatusCode::PARTIAL_CONTENT } else { StatusCode::OK })
+        .header(header::CONTENT_TYPE, content_type(&name))
+        .header(header::ACCEPT_RANGES, "bytes")
+        .header(header::CONTENT_LENGTH, count);
+    if range.is_some() {
+        res = res.header(header::CONTENT_RANGE, format!("bytes {start}-{end}/{len}"));
+    }
+    res.body(Body::from_stream(ReaderStream::with_capacity(file.take(count), 64 * 1024))).unwrap()
+}
+
 /// A plain page for checking the share in a browser.
 async fn dir_page(path: &Path, segs: &[String]) -> Response {
     let mut names: Vec<(String, bool)> = vec![];
@@ -363,7 +418,7 @@ async fn dir_page(path: &Path, segs: &[String]) -> Response {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::config::TiddlConfig;
     use tokio::sync::RwLock;
@@ -399,7 +454,7 @@ mod tests {
         assert_eq!(parse_range("items=1-2", 100), Ok(None));
     }
 
-    async fn server(lib: &Path, data: &Path) -> (Arc<Phone>, String) {
+    pub(crate) async fn server(lib: &Path, data: &Path) -> (Arc<Phone>, String) {
         let mut cfg = TiddlConfig::default();
         cfg.download.download_path = lib.display().to_string();
         let phone = Phone::load(data.join("phone.json"), Arc::new(RwLock::new(cfg)));

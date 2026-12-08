@@ -89,3 +89,84 @@
 .tp-pulse {
   animation: tp-pulse 900ms ease-out 2;
 }
+
+/* The floating queue button sits under dialogs, not on top of them. */
+.MuiSpeedDial-root {
+  z-index: 1200 !important;
+}
+
+/* ---- Android app: a simpler phone layout (see PhoneShell.tsx) ----
+   The bottom bar replaces the header's buttons, the footer and the floating
+   queue button; quality and the rest live under Settings. */
+html.tp-phone .footer,
+html.tp-phone .MuiSpeedDial-root,
+html.tp-phone .tp-header-tools {
+  display: none !important;
+}
+html.tp-phone main {
+  padding-bottom: calc(84px + env(safe-area-inset-bottom)) !important;
+}
+html.tp-phone #app-bar .MuiTabs-root {
+  min-height: 44px;
+}
+html.tp-phone #app-bar .MuiTab-root {
+  min-height: 44px;
+  padding-bottom: 8px;
+  padding-top: 8px;
+}
+
+/* Queue: each download as a small card instead of a five-column table. */
+html.tp-phone table:has(tr[data-testid="processing-item"]) thead {
+  display: none;
+}
+html.tp-phone tr[data-testid="processing-item"] {
+  border-bottom: 1px solid rgba(145, 164, 191, 0.16);
+  display: grid;
+  grid-template-areas:
+    "title title title"
+    "artist artist artist"
+    "status type quality";
+  grid-template-columns: 1fr auto auto;
+  padding: 10px 6px 8px;
+}
+html.tp-phone tr[data-testid="processing-item"]:last-child {
+  border-bottom: 0;
+}
+html.tp-phone tr[data-testid="processing-item"] > td {
+  border: 0 !important;
+  padding: 0 8px !important;
+  width: auto !important;
+}
+html.tp-phone tr[data-testid="processing-item"] > td:nth-child(1) {
+  grid-area: status;
+  padding-top: 4px !important;
+}
+html.tp-phone tr[data-testid="processing-item"] > td:nth-child(2) {
+  font-weight: 600;
+  grid-area: title;
+  overflow-wrap: anywhere;
+}
+html.tp-phone tr[data-testid="processing-item"] > td:nth-child(3) {
+  color: #91a4bf;
+  font-size: 0.8rem;
+  grid-area: artist;
+  padding-top: 2px !important;
+}
+html.tp-phone tr[data-testid="processing-item"] > td:nth-child(4),
+html.tp-phone tr[data-testid="processing-item"] > td:nth-child(5) {
+  align-self: center;
+  color: #91a4bf;
+  font-size: 0.72rem;
+  text-transform: uppercase;
+}
+html.tp-phone tr[data-testid="processing-item"] > td:nth-child(4) {
+  grid-area: type;
+}
+html.tp-phone tr[data-testid="processing-item"] > td:nth-child(5) {
+  grid-area: quality;
+}
+
+/* The song preview player sits above the bottom bar. */
+html.tp-phone div:has(> [data-testid="floating-player-panel"]) {
+  bottom: calc(80px + env(safe-area-inset-bottom)) !important;
+}

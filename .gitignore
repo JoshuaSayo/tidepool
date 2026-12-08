@@ -8,3 +8,6 @@
 .DS_Store
 *.swp
 .env
+/dist
+/build.log
+/smoke.log

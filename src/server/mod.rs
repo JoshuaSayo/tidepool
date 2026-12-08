@@ -33,6 +33,8 @@ pub struct AppState {
     pub history: Arc<History>,
     pub sync: Arc<SyncList>,
     pub phone: Arc<crate::phone::Phone>,
+    pub laptop: Arc<crate::laptop::Laptop>,
+    pub upgrade: Arc<crate::upgrade::Upgrade>,
     pub security: security::Security,
     /// `URL_BASE`, normalised to `""` or `/something`.
     pub base_path: String,
@@ -107,6 +109,14 @@ pub fn router(state: Arc<AppState>) -> Router {
         .route("/api/api-key", get(r::api_key))
         .route("/api/api-key/regenerate", post(r::api_key_regenerate))
         .route("/api/stream/sign/{id}", get(proxy::stream_sign))
+        .route("/api/tidepool/hold", post(r::hold))
+        .route("/api/tidepool/laptop", get(r::laptop_status).post(r::laptop_settings))
+        .route("/api/tidepool/laptop/sync", post(r::laptop_sync))
+        .route("/api/tidepool/upgrade", get(r::upgrade_status))
+        .route("/api/tidepool/upgrade/scan", post(r::upgrade_scan))
+        .route("/api/tidepool/upgrade/stop", post(r::upgrade_stop))
+        .route("/api/tidepool/upgrade/start", post(r::upgrade_start))
+        .route("/api/tidepool/upgrade/sign", get(r::upgrade_sign))
         .route("/api/tidepool/phone", get(r::phone_status).post(r::phone_settings))
         .route("/api/tidepool/phone/devices/{key}", delete(r::phone_forget))
         .route("/api/tidepool/phone/devices/{key}/up-to-date", post(r::phone_up_to_date))
@@ -119,6 +129,7 @@ pub fn router(state: Arc<AppState>) -> Router {
         .route("/api/auth", post(r::login))
         .route("/api/is-auth-active", get(r::is_auth_active))
         .route("/api/stream/play/{id}", get(proxy::stream_play))
+        .route("/api/tidepool/upgrade/play", get(r::upgrade_play))
         .route("/custom.css", get(assets::custom_css))
         .merge(protected)
         .fallback(assets::static_or_index)

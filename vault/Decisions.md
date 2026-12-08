@@ -67,6 +67,16 @@ this computer, always with a password, and refuses every write method
 whole (range reads for tags don't count), or when it is older than the
 "Mark as up to date" time, for songs copied by cable before ([[phone/mod.rs]]).
 
+**Android runs the same engine as a child process.** The Android app
+([android/README.md](../android/README.md)) packages the Rust binary as
+`libtidepool.so` so Android extracts it somewhere executable, and a foreground
+service starts it; the UI is the same web UI in a WebView. No JNI and no second
+code path: desktop and phone share every line of the downloader. Because the
+binary runs outside a Java VM, TLS roots on Android come from the system CA
+folder instead of the platform verifier ([[android.rs]]). Songs go to
+`Music/Tidepool` on the SD card (or phone) with "All files access", so any
+player that reads Android's media library (Josh uses Resonada) sees them.
+
 **Listen on 127.0.0.1 by default.** Safer on a work network. Use
 `--host 0.0.0.0` (and `ADMIN_PASSWORD`) to reach it from a phone.
 

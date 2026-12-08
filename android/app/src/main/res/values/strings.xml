@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Tidepool</string>
+    <string name="channel_service">Tidepool running</string>
+    <string name="channel_service_desc">Shown while Tidepool runs in the background</string>
+    <string name="channel_downloads">Downloads</string>
+    <string name="channel_downloads_desc">When a download finishes or fails</string>
+    <string name="notif_ready">Ready. Open Tidepool to add music.</string>
+    <string name="notif_starting">Starting…</string>
+    <string name="notif_stop">Stop</string>
+    <string name="notif_pause">Pause</string>
+    <string name="notif_resume">Resume</string>
+    <string name="notif_cancel">Cancel</string>
+    <string name="starting">Starting Tidepool…</string>
+    <string name="files_title">Allow access to your music folders</string>
+    <string name="files_body">Tidepool saves songs straight into your phone\'s Music folder or SD card, where music players like Resonada find them. Android asks you to allow \"All files access\" for that.\n\nTap the button, then turn on the switch for Tidepool.</string>
+    <string name="files_button">Allow access</string>
+    <string name="stopped_title">Tidepool is stopped</string>
+    <string name="stopped_body">Downloads continue in the background while Tidepool runs. Start it again to add music.</string>
+    <string name="start_button">Start Tidepool</string>
+    <string name="unreachable_title">Tidepool didn\'t start</string>
+    <string name="unreachable_body">Tidepool\'s engine didn\'t answer. Its log is below.</string>
+    <string name="retry_button">Try again</string>
+    <string name="share_not_tidal">That isn\'t a Tidal link.</string>
+</resources>

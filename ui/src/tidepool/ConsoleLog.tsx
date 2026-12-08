@@ -69,7 +69,7 @@ export function ConsoleLog({ output }: { output: string }) {
 
   return (
     <Box sx={{ display: "flex", flexDirection: "column", minHeight: 0, flex: "1 1 auto" }}>
-      <Stack direction="row" sx={{ alignItems: "center", gap: 1, px: 3, pb: 1.5, flexWrap: "wrap" }}>
+      <Stack direction="row" sx={{ alignItems: "center", gap: { xs: 0.75, sm: 1 }, px: { xs: 2.25, sm: 3 }, pb: 1.5, flexWrap: "wrap" }}>
         <Chip size="small" label={`${counts.done} downloaded`} sx={{ color: COLORS.ok, bgcolor: alpha(COLORS.ok, 0.1) }} />
         <Chip size="small" label={`${counts.skipped} already there`} sx={{ color: tide.muted, bgcolor: alpha(tide.muted, 0.12) }} />
         <Chip
@@ -115,11 +115,11 @@ export function ConsoleLog({ output }: { output: string }) {
           borderBottom: `1px solid ${tide.line}`,
           flex: "1 1 auto",
           fontFamily: '"Cascadia Code", "Cascadia Mono", Consolas, Menlo, monospace',
-          fontSize: "0.78rem",
-          lineHeight: 1.65,
+          fontSize: { xs: "0.72rem", sm: "0.78rem" },
+          lineHeight: { xs: 1.5, sm: 1.65 },
           minHeight: 240,
           overflow: "auto",
-          px: 3,
+          px: { xs: 2, sm: 3 },
           py: 1.5,
         }}
       >

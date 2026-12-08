@@ -24,6 +24,9 @@ use crate::tidal::models::{Album, CreditsEntry, Media, Playlist, RawItem, Track,
 use crate::tidal::{ApiError, TidalApi};
 use template::{Context, Val};
 
+/// Segments of one file downloaded at the same time.
+const SEGMENTS_IN_FLIGHT: usize = 4;
+
 /// What the queue asks the engine to download.
 #[derive(Debug, Clone)]
 pub struct Job {
@@ -84,6 +87,63 @@ pub fn tidal_video_quality(q: &str) -> &'static str {
 }
 
 const FLAC_QUALITIES: [&str; 2] = ["LOSSLESS", "HI_RES_LOSSLESS"];
+
+/// The `device_songs::Quality` score a download of this track should have.
+fn expected_score(quality: &str, t: &Track) -> u32 {
+    if FLAC_QUALITIES.contains(&quality) && FLAC_QUALITIES.contains(&t.audio_quality.as_str()) {
+        let hires = quality == "HI_RES_LOSSLESS"
+            && (t.audio_quality == "HI_RES_LOSSLESS" || t.media_metadata.tags.iter().any(|x| x == "HIRES_LOSSLESS"));
+        if hires {
+            1100
+        } else {
+            1000
+        }
+    } else if quality == "LOW" {
+        96
+    } else {
+        320
+    }
+}
+
+/// Copies of a track already on the phone: one to keep (so the download is
+/// skipped), or, when replacing is on, the lower-quality ones to set aside
+/// after downloading. Copies whose file is gone (stale media library) don't
+/// count; copies whose quality can't be read are kept.
+fn sort_copies(
+    copies: Vec<crate::device_songs::Song>,
+    expected: u32,
+    skip: bool,
+    replace_lower: bool,
+) -> (Option<crate::device_songs::Song>, Vec<(crate::device_songs::Song, crate::device_songs::Quality)>) {
+    let mut lower = Vec::new();
+    for song in copies {
+        let path = Path::new(&song.path);
+        if !path.exists() {
+            continue;
+        }
+        if replace_lower {
+            if let Some(q) = crate::device_songs::file_quality(path).filter(|q| crate::device_songs::better(expected, q.score)) {
+                lower.push((song, q));
+                continue;
+            }
+        }
+        if skip {
+            return (Some(song), Vec::new());
+        }
+    }
+    (None, lower)
+}
+
+/// The old file an "Upgrade old songs" download replaces, with its quality.
+async fn planned_copy(path: String) -> Vec<(crate::device_songs::Song, crate::device_songs::Quality)> {
+    tokio::task::spawn_blocking(move || {
+        let q = crate::device_songs::file_quality(Path::new(&path))
+            .unwrap_or(crate::device_songs::Quality { score: 0, label: "old file".into() });
+        vec![(crate::device_songs::Song { path, ..Default::default() }, q)]
+    })
+    .await
+    .unwrap_or_default()
+}
 
 /// Everything one track/video needs beyond the Tidal item itself.
 #[derive(Clone, Default)]
@@ -407,9 +467,15 @@ impl Engine {
             ));
             return Ok(None);
         }
+        // "Upgrade old songs": the old file this download replaces.
+        let planned = crate::upgrade::planned(t.id);
         if let Some(p) = self.finished_earlier(rel, &[".flac", ".m4a"]).await {
             self.counters.downloaded.fetch_add(1, Ordering::Relaxed);
             self.log(format!("⏭️ Already downloaded {} → {}", t.title, display_rel(&self.job.out_dir, &p)));
+            if let Some(old) = planned {
+                let copies = planned_copy(old).await;
+                self.set_aside_lower_copies(t, &p, copies).await;
+            }
             return Ok(Some((p, true)));
         }
         let quality = tidal_track_quality(&self.job.quality);
@@ -421,12 +487,35 @@ impl Engine {
             if self.cfg.download.skip_existing {
                 self.counters.existing.fetch_add(1, Ordering::Relaxed);
                 self.log(format!("⏭️ Exists {} → {}", t.title, existing.display()));
+                if let Some(old) = planned {
+                    let copies = planned_copy(old).await;
+                    self.set_aside_lower_copies(t, &existing, copies).await;
+                }
                 return Ok(Some((existing, false)));
             }
             verb = "Overwrote";
         } else if self.videos_filter == "only" {
             self.log(format!("Skipping '{}' due to video filter set to 'only'", t.title));
             return Ok(None);
+        }
+        // Copies elsewhere on the phone: skip, or download a better version
+        // and set the lower-quality copies aside afterwards.
+        let mut replace: Vec<(crate::device_songs::Song, crate::device_songs::Quality)> = Vec::new();
+        if let Some(old) = planned.clone() {
+            replace = planned_copy(old).await;
+        } else if self.cfg.download.skip_existing {
+            if let Some(idx) = crate::device_songs::current() {
+                let copies: Vec<crate::device_songs::Song> = idx.find_all(t).into_iter().cloned().collect();
+                let expected = expected_score(quality, t);
+                let (skip, replace_lower) = (idx.skip, idx.replace_lower);
+                let (keep, lower) = tokio::task::spawn_blocking(move || sort_copies(copies, expected, skip, replace_lower)).await?;
+                if let Some(song) = keep {
+                    self.counters.existing.fetch_add(1, Ordering::Relaxed);
+                    self.log(format!("⏭️ Already on this phone: {} → {}", t.title, song.path));
+                    return Ok(None);
+                }
+                replace = lower;
+            }
         }
 
         // tiddl skipped tracks that have an Atmos mix when the filter is "none";
@@ -466,7 +555,60 @@ impl Engine {
         }
         self.counters.downloaded.fetch_add(1, Ordering::Relaxed);
         self.log(format!("✅ {verb} {} [{desc}] → {}", t.title, display_rel(&self.job.out_dir, &final_path)));
+        if !replace.is_empty() {
+            self.set_aside_lower_copies(t, &final_path, replace).await;
+        }
         Ok(Some((final_path, true)))
+    }
+
+    /// After a download that a lower-quality copy on the phone was waiting
+    /// for: move each such copy to "Tidepool replaced" if the new file is
+    /// really better.
+    async fn set_aside_lower_copies(
+        &self,
+        t: &Track,
+        new_file: &Path,
+        copies: Vec<(crate::device_songs::Song, crate::device_songs::Quality)>,
+    ) {
+        let p = new_file.to_path_buf();
+        let new_q = tokio::task::spawn_blocking(move || crate::device_songs::file_quality(&p)).await.ok().flatten();
+        let planned = crate::upgrade::planned(t.id);
+        for (song, q) in copies {
+            let old = PathBuf::from(&song.path);
+            let is_planned = planned.as_deref() == Some(song.path.as_str());
+            if !old.exists() {
+                if is_planned {
+                    crate::upgrade::finished(t.id, "replaced", None); // already gone
+                }
+                continue;
+            }
+            if !new_q.as_ref().is_some_and(|n| crate::device_songs::better(n.score, q.score)) {
+                self.log(format!("ℹ️ Kept {} ({}): the download isn't better", song.path, q.label));
+                if is_planned {
+                    crate::upgrade::finished(t.id, "kept", None);
+                }
+                continue;
+            }
+            let title = t.title.clone();
+            let result = tokio::task::spawn_blocking(move || crate::device_songs::set_aside(&old, &title))
+                .await
+                .map_err(|e| e.to_string())
+                .and_then(|r| r.map_err(|e| e.to_string()));
+            match result {
+                Ok(moved) => {
+                    self.log(format!("♻️ Replaced {} ({}) · old file moved to {}", song.path, q.label, moved.display()));
+                    if is_planned {
+                        crate::upgrade::finished(t.id, "replaced", Some(moved.display().to_string()));
+                    }
+                }
+                Err(e) => {
+                    self.log(format!("⚠️ Couldn't move the old copy {}: {e}", song.path));
+                    if is_planned {
+                        crate::upgrade::finished(t.id, "failed", None);
+                    }
+                }
+            }
+        }
     }
 
     async fn download_video(&self, v: &Video, rel: &str, audio_only: bool) -> Result<Option<(PathBuf, bool)>> {
@@ -642,11 +784,26 @@ impl Engine {
 
     async fn fetch_once(&self, urls: &[String], part: &Path) -> Result<()> {
         let mut file = tokio::io::BufWriter::with_capacity(1 << 20, tokio::fs::File::create(part).await?);
-        for url in urls {
+        if let [url] = urls {
+            // One file: stream it to disk.
             let res = self.http.get(url).send().await?.error_for_status()?;
             let mut body = res.bytes_stream();
             while let Some(chunk) = body.next().await {
                 file.write_all(&chunk?).await?;
+            }
+        } else {
+            // Segments (hi-res DASH, videos): a few requests in flight, written
+            // in order, so each segment doesn't wait a full round trip. This
+            // matters most on phones and Wi-Fi, where round trips are slow.
+            let http = self.http.clone();
+            let mut segments = fstream::iter(urls.to_vec())
+                .map(move |url| {
+                    let http = http.clone();
+                    async move { http.get(url).send().await?.error_for_status()?.bytes().await }
+                })
+                .buffered(SEGMENTS_IN_FLIGHT);
+            while let Some(segment) = segments.next().await {
+                file.write_all(&segment?).await?;
             }
         }
         file.flush().await?;

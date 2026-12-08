@@ -159,8 +159,13 @@ impl SyncList {
             loop {
                 let now = chrono::Local::now();
                 let Ok(next) = cron.find_next_occurrence(&now, false) else { return };
-                let wait = (next - now).to_std().unwrap_or_default();
-                tokio::time::sleep(wait).await;
+                // Wait in short steps against the wall clock: on a phone, the
+                // timer clock stops while it sleeps, so one long sleep would
+                // fire hours late.
+                while chrono::Local::now() < next {
+                    let left = (next - chrono::Local::now()).to_std().unwrap_or_default();
+                    tokio::time::sleep(left.min(std::time::Duration::from_secs(60))).await;
+                }
                 let Some(me) = me.upgrade() else { return };
                 me.run().await;
                 // Avoid firing twice within the same second

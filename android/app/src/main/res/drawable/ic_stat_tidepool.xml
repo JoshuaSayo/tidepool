@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Notification icon: the sun over two waves from Tidepool's logo. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp" android:height="24dp"
+    android:viewportWidth="24" android:viewportHeight="24">
+    <path android:fillColor="#FFFFFFFF"
+        android:pathData="M16,4.5a2.5,2.5 0,1 1,0 5a2.5,2.5 0,1 1,0 -5z" />
+    <path android:fillColor="#FFFFFFFF"
+        android:pathData="M2,12.5c2.5,-2.2 5,-2.2 7.5,0s5,2.2 7.5,0c1.6,-1.4 3.3,-1.9 5,-1.4v3c-1.7,-0.5 -3.4,0 -5,1.4c-2.5,2.2 -5,2.2 -7.5,0s-5,-2.2 -7.5,0z" />
+    <path android:fillColor="#FFFFFFFF"
+        android:pathData="M2,17.5c2.5,-2.2 5,-2.2 7.5,0s5,2.2 7.5,0c1.6,-1.4 3.3,-1.9 5,-1.4v3c-1.7,-0.5 -3.4,0 -5,1.4c-2.5,2.2 -5,2.2 -7.5,0s-5,-2.2 -7.5,0z" />
+</vector>

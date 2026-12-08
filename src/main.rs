@@ -5,8 +5,13 @@
 
 mod auth;
 mod config;
+mod device_songs;
+#[cfg_attr(not(target_os = "android"), allow(dead_code))]
+mod direct_dns;
 mod download;
 mod history;
+#[cfg_attr(not(target_os = "android"), allow(dead_code))]
+mod laptop;
 mod paths;
 mod phone;
 mod queue;
@@ -15,6 +20,10 @@ mod server;
 mod settings;
 mod sync;
 mod tidal;
+mod upgrade;
+
+#[cfg(target_os = "android")]
+mod android;
 
 use std::net::SocketAddr;
 use std::path::PathBuf;
@@ -92,8 +101,10 @@ async fn run(args: Args, paths: paths::Paths) -> Result<()> {
     let http = reqwest::Client::builder()
         .user_agent(concat!("tidepool/", env!("CARGO_PKG_VERSION")))
         .connect_timeout(Duration::from_secs(20))
-        .read_timeout(Duration::from_secs(90))
-        .build()?;
+        .read_timeout(Duration::from_secs(90));
+    #[cfg(target_os = "android")]
+    let http = http.tls_certs_only(android::root_certificates()).dns_resolver(Arc::new(android::Resolver::new()));
+    let http = http.build()?;
 
     let auth = auth::AuthStore::load(paths.auth_json.clone(), http.clone());
     let a = auth.get().await;
@@ -128,6 +139,9 @@ async fn run(args: Args, paths: paths::Paths) -> Result<()> {
 
     let phone = phone::Phone::load(paths.root.join("phone.json"), config.clone());
     phone.start().await;
+    let laptop = laptop::Laptop::load(paths.root.join("laptop.json"), http.clone(), config.clone(), queue.clone());
+    laptop.start();
+    let upgrade = upgrade::Upgrade::load(paths.root.join("upgrade.json"), api.clone(), queue.clone());
 
     let security = server::security::Security::new(&paths.root, paths.api_key_file.clone());
     if security.auth_active() {
@@ -145,6 +159,8 @@ async fn run(args: Args, paths: paths::Paths) -> Result<()> {
         history,
         sync,
         phone,
+        laptop,
+        upgrade,
         security,
         base_path: base_path.clone(),
         startup_output: output.join("\n"),
@@ -169,6 +185,16 @@ async fn run(args: Args, paths: paths::Paths) -> Result<()> {
     }
 
     let shutdown = async {
+        // Ctrl+C in a console; SIGTERM when the Android app (or a service manager) stops Tidepool.
+        #[cfg(unix)]
+        {
+            let mut term = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate()).expect("SIGTERM handler");
+            tokio::select! {
+                _ = tokio::signal::ctrl_c() => {}
+                _ = term.recv() => {}
+            }
+        }
+        #[cfg(not(unix))]
         let _ = tokio::signal::ctrl_c().await;
         tracing::info!("👋 Shutting down");
         // Live-update connections never end on their own: don't wait for them.

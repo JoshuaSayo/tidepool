@@ -6,6 +6,7 @@ import { SearchProvider } from "src/provider/SearchProvider";
 import { SyncProvider } from "src/provider/SyncProvider";
 import { TidepoolExtras } from "src/tidepool/Extras";
 import { TidepoolLogo } from "src/tidepool/Logo";
+import { PhoneNav } from "src/tidepool/PhoneShell";
 
 import { useConfigProvider } from "../provider/ConfigProvider";
 import { ProcessingProvider } from "../provider/ProcessingProvider";
@@ -70,6 +71,7 @@ function MainLayout({ children }: { children: ReactNode }) {
                   )}
                 </Content>
                 <ProcessingButton />
+                <PhoneNav />
                 <DialogToken />
                 <DialogNoAPI />
                 <DialogConfigError />

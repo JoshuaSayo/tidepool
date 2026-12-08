@@ -10,7 +10,7 @@ use std::time::Duration;
 
 use axum::body::Bytes;
 use axum::extract::{Path, Query, State};
-use axum::http::StatusCode;
+use axum::http::{HeaderMap, StatusCode};
 use axum::response::sse::{Event, KeepAlive, Sse};
 use axum::response::{IntoResponse, Response};
 use axum::Json;
@@ -374,6 +374,94 @@ pub async fn api_key_regenerate(State(st): State<Arc<AppState>>) -> ApiResult {
 pub async fn not_implemented() -> Response {
     (StatusCode::NOT_IMPLEMENTED, Json(json!({ "error": true, "message": "This feature is not available in Tidepool yet." })))
         .into_response()
+}
+
+// ---- Android (Tidepool only) ----
+
+/// `{ "reason": "Waiting for Wi-Fi" }` holds downloads, `{ "reason": null }` releases them.
+pub async fn hold(State(st): State<Arc<AppState>>, raw: Bytes) -> ApiResult {
+    let map = body(&raw, &[])?;
+    let reason = map.get("reason").and_then(Value::as_str).map(str::to_string);
+    st.queue.set_hold(reason).await;
+    Ok(Json(st.queue.status().await).into_response())
+}
+
+pub async fn laptop_status(State(st): State<Arc<AppState>>) -> Json<Value> {
+    Json(st.laptop.status())
+}
+
+/// `{ enabled, url, password, intervalMinutes }`, any of them.
+pub async fn laptop_settings(State(st): State<Arc<AppState>>, raw: Bytes) -> ApiResult {
+    let map = body(&raw, &[])?;
+    st.laptop.update(&map);
+    Ok(Json(st.laptop.status()).into_response())
+}
+
+/// Copy now; `{ "confirm": true }` allows a big first copy.
+pub async fn laptop_sync(State(st): State<Arc<AppState>>, raw: Bytes) -> ApiResult {
+    let map = if raw.is_empty() { Default::default() } else { body(&raw, &[])? };
+    let confirm = map.get("confirm").and_then(Value::as_bool).unwrap_or(false);
+    st.laptop.run_now(confirm);
+    Ok(Json(st.laptop.status()).into_response())
+}
+
+// ---- Upgrade old songs (Tidepool, Android) ----
+
+pub async fn upgrade_status(State(st): State<Arc<AppState>>) -> Json<Value> {
+    Json(st.upgrade.status())
+}
+
+/// `{ "fresh": true }` looks up songs searched before again.
+pub async fn upgrade_scan(State(st): State<Arc<AppState>>, raw: Bytes) -> ApiResult {
+    let map = if raw.is_empty() { Default::default() } else { body(&raw, &[])? };
+    let fresh = map.get("fresh").and_then(Value::as_bool).unwrap_or(false);
+    st.upgrade.scan(fresh).map_err(|e| bad_request(format!("{e:#}")))?;
+    Ok(Json(st.upgrade.status()).into_response())
+}
+
+pub async fn upgrade_stop(State(st): State<Arc<AppState>>) -> Json<Value> {
+    st.upgrade.stop();
+    Json(st.upgrade.status())
+}
+
+/// `{ "paths": [old file, ...] }`: queue these matches.
+pub async fn upgrade_start(State(st): State<Arc<AppState>>, raw: Bytes) -> ApiResult {
+    let map = body(&raw, &["paths"])?;
+    let paths: Vec<String> =
+        map["paths"].as_array().map(|a| a.iter().filter_map(|v| v.as_str().map(String::from)).collect()).unwrap_or_default();
+    let queued = st.upgrade.start(&paths).await;
+    Ok(Json(json!({ "queued": queued })).into_response())
+}
+
+/// A short-lived link to play an old file in the review list (`?path=`).
+pub async fn upgrade_sign(State(st): State<Arc<AppState>>, Query(q): Query<HashMap<String, String>>) -> ApiResult {
+    let path = q.get("path").cloned().unwrap_or_default();
+    if !st.upgrade.listed(&path) {
+        return Err(bad_request("Not in the list"));
+    }
+    let expires = crate::auth::now() + 600;
+    let sig = st.security.sign_stream(&path, expires);
+    let url = format!(
+        "{}/api/tidepool/upgrade/play?path={}&exp={expires}&sig={sig}",
+        st.base_path,
+        url::form_urlencoded::byte_serialize(path.as_bytes()).collect::<String>()
+    );
+    Ok(Json(json!({ "url": url })).into_response())
+}
+
+/// Plays an old file from the review list (signed link, ranges for seeking).
+pub async fn upgrade_play(State(st): State<Arc<AppState>>, Query(q): Query<HashMap<String, String>>, headers: HeaderMap) -> Response {
+    let (Some(path), Some(exp), Some(sig)) = (q.get("path"), q.get("exp"), q.get("sig")) else {
+        return status(StatusCode::FORBIDDEN);
+    };
+    let expires: i64 = exp.parse().unwrap_or(0);
+    if crate::auth::now() > expires
+        || !crate::server::security::same(sig, &st.security.sign_stream(path, expires))
+        || !st.upgrade.listed(path)
+    {
+        return status(StatusCode::FORBIDDEN);
+    }
+    crate::phone::webdav::serve_file(std::path::Path::new(path), &headers).await
 }
 
 // ---- Phone sync (Tidepool only) ----

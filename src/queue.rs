@@ -103,6 +103,9 @@ impl Item {
 struct State {
     items: Vec<Item>,
     paused: bool,
+    /// Why downloads wait without being paused by the user, e.g. "Waiting for
+    /// Wi-Fi" (set by the Android app). Downloads resume when it clears.
+    hold: Option<String>,
     outputs: HashMap<String, VecDeque<String>>,
     download_task: Option<(String, JoinHandle<()>)>,
     rate_timers: HashMap<String, JoinHandle<()>>,
@@ -216,6 +219,7 @@ impl Queue {
         serde_json::json!({
             "items": st.items,
             "isPaused": st.paused,
+            "hold": st.hold,
             "batchCount": 0,
             "batchResumeAt": serde_json::Value::Null,
         })
@@ -240,7 +244,7 @@ impl Queue {
 
     pub async fn status(&self) -> serde_json::Value {
         let st = self.state.lock().await;
-        serde_json::json!({ "isPaused": st.paused, "batchCount": 0, "batchResumeAt": serde_json::Value::Null })
+        serde_json::json!({ "isPaused": st.paused, "hold": st.hold, "batchCount": 0, "batchResumeAt": serde_json::Value::Null })
     }
 
     pub async fn output(&self, id: &str) -> String {
@@ -388,6 +392,54 @@ impl Queue {
         self.process().await;
     }
 
+    /// Hold downloads for a reason (Wi-Fi only, charging only, low storage),
+    /// or release them with None. Like pause, the current download stops and
+    /// restarts later; songs it finished are kept.
+    pub async fn set_hold(&self, reason: Option<String>) {
+        let reason = reason.map(|r| r.trim().to_string()).filter(|r| !r.is_empty());
+        let release = {
+            let mut st = self.state.lock().await;
+            if st.hold == reason {
+                return;
+            }
+            match &reason {
+                Some(r) => tracing::info!("⏸️ Downloads on hold: {r}"),
+                None => tracing::info!("▶️ Downloads no longer on hold"),
+            }
+            let was_held = st.hold.is_some();
+            st.hold = reason.clone();
+            if !was_held && reason.is_some() {
+                Self::stop_current(&mut st);
+                self.save(&st).await;
+            }
+            self.notify(&st);
+            reason.is_none()
+        };
+        if release {
+            self.process().await;
+        }
+    }
+
+    pub async fn hold(&self) -> Option<String> {
+        self.state.lock().await.hold.clone()
+    }
+
+    /// Stop the running download and put its item back in the queue.
+    fn stop_current(st: &mut State) {
+        if let Some((id, h)) = st.download_task.take() {
+            h.abort();
+            if let Some(t) = st.rate_timers.remove(&id) {
+                t.abort();
+            }
+            if let Some(it) = st.items.iter_mut().find(|i| i.id == id) {
+                it.status = "queue_download".into();
+                it.rate_limit_retry_at = None;
+                it.progress = None;
+            }
+            st.outputs.insert(id.clone(), VecDeque::new());
+        }
+    }
+
     pub async fn pause(&self) {
         let mut st = self.state.lock().await;
         st.paused = true;
@@ -498,7 +550,7 @@ impl Queue {
                 let st = self.state.lock().await;
                 let downloading = st.items.iter().any(|i| i.status == "download");
                 let processing = st.items.iter().any(|i| i.status == "processing");
-                let dl = if !downloading && !st.paused {
+                let dl = if !downloading && !st.paused && st.hold.is_none() {
                     st.items.iter().find(|i| i.status == "queue_download").map(|i| i.id.clone())
                 } else {
                     None
@@ -520,6 +572,15 @@ impl Queue {
     // Boxed: download → finish_download → start_download is recursive.
     fn start_download(&self, id: String) -> futures_util::future::BoxFuture<'_, ()> {
         Box::pin(async move {
+            if self.state.lock().await.hold.is_some() {
+                // Waits in the queue until the hold clears (then `process` starts it).
+                self.update(&id, |it| {
+                    it.status = "queue_download".into();
+                    it.loading = false;
+                })
+                .await;
+                return;
+            }
             let Some(item) = self
                 .update(&id, |it| {
                     it.status = "download".into();
@@ -866,7 +927,7 @@ pub fn move_merge(src: &Path, dst: &Path) -> Result<usize> {
                 std::fs::remove_file(&to)?;
             }
             if std::fs::rename(&from, &to).is_err() {
-                std::fs::copy(&from, &to)?;
+                copy_file(&from, &to)?;
                 std::fs::remove_file(&from)?;
             }
             count += 1;
@@ -875,9 +936,53 @@ pub fn move_merge(src: &Path, dst: &Path) -> Result<usize> {
     Ok(count)
 }
 
+/// Copy with 1 MiB writes. Android's shared storage (Music folders, SD
+/// cards) goes through a user-space file system where the small writes of a
+/// plain copy are slow.
+fn copy_file(from: &Path, to: &Path) -> std::io::Result<u64> {
+    use std::io::{Read, Write};
+    let mut src = std::fs::File::open(from)?;
+    let mut dst = std::fs::File::create(to)?;
+    let mut buf = vec![0u8; 1 << 20];
+    let mut total = 0u64;
+    loop {
+        let n = src.read(&mut buf)?;
+        if n == 0 {
+            break;
+        }
+        dst.write_all(&buf[..n])?;
+        total += n as u64;
+    }
+    dst.sync_all()?;
+    Ok(total)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn a_hold_keeps_downloads_waiting() {
+        let _ = rustls::crypto::ring::default_provider().install_default();
+        let dir = tempfile::tempdir().unwrap();
+        let http = reqwest::Client::new();
+        let paths = Paths::new(dir.path().to_path_buf());
+        paths.ensure().unwrap();
+        let auth = crate::auth::AuthStore::load(paths.auth_json.clone(), http.clone());
+        let api = TidalApi::new(http.clone(), auth);
+        let history = Arc::new(crate::history::History::load(paths.history_file.clone(), false));
+        let q = Queue::new(paths, api, http, Arc::new(RwLock::new(TiddlConfig::default())), history);
+
+        q.set_hold(Some("Waiting for Wi-Fi".into())).await;
+        let item: Item = serde_json::from_value(serde_json::json!({"id": "1", "type": "album", "url": "1"})).unwrap();
+        q.add(item).await;
+        assert_eq!(q.items().await[0].status, "queue_download");
+        assert_eq!(q.status().await["hold"], "Waiting for Wi-Fi");
+
+        q.set_hold(None).await;
+        assert_ne!(q.items().await[0].status, "queue_download");
+        assert!(q.status().await["hold"].is_null());
+    }
 
     #[test]
     fn partial_files_are_removed() {

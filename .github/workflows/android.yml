@@ -1,0 +1,135 @@
+# Builds Tidepool for Android, tests it in an emulator, and publishes the APK on
+# the "android-preview" prerelease (download it on the phone from the Releases
+# page). See android/README.md.
+#
+# Optional secrets for a private signing key: ANDROID_KEYSTORE_BASE64 (base64
+# of a keystore with key alias "tidepool") and ANDROID_KEYSTORE_PASSWORD.
+# Without them the APK is signed with android/preview.keystore (public).
+name: Android
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: android-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  apk:
+    name: Build APK
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@v6
+        with:
+          package_json_file: ui/package.json
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '22.x'
+          cache: pnpm
+          cache-dependency-path: ui/pnpm-lock.yaml
+      - run: pnpm install --frozen-lockfile && pnpm build
+        working-directory: ui
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android,x86_64-linux-android
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: android
+      - name: Signing key
+        env:
+          KEYSTORE: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+        run: |
+          if [ -n "$KEYSTORE" ]; then
+            echo "$KEYSTORE" | base64 -d > "$RUNNER_TEMP/tidepool.jks"
+            echo "TIDEPOOL_KEYSTORE=$RUNNER_TEMP/tidepool.jks" >> "$GITHUB_ENV"
+            echo "TIDEPOOL_KEYSTORE_PASSWORD=$PASSWORD" >> "$GITHUB_ENV"
+          else
+            echo "No ANDROID_KEYSTORE_BASE64 secret: signing with android/preview.keystore"
+          fi
+      - name: Build
+        env:
+          TIDEPOOL_VERSION_CODE: ${{ github.run_number }}
+        run: |
+          set -o pipefail
+          export ANDROID_NDK_HOME="${ANDROID_NDK_HOME:-$ANDROID_NDK_LATEST_HOME}"
+          echo "NDK: $ANDROID_NDK_HOME"
+          # Gradle 8.14 runs on JDK 17-24; the runner's default may be newer.
+          export JAVA_HOME="${JAVA_HOME_21_X64:-${JAVA_HOME_17_X64:-$JAVA_HOME}}"
+          "$JAVA_HOME/bin/java" -version
+          scripts/build-android.sh 2>&1 | tee build.log
+      - name: Report the build error
+        if: failure()
+        run: scripts/ci-annotate.sh build.log
+      - uses: actions/upload-artifact@v7
+        with:
+          name: tidepool-android
+          path: dist/tidepool-android.apk
+          retention-days: 14
+
+  emulator:
+    name: Test in an emulator
+    needs: apk
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v7
+        with:
+          name: tidepool-android
+          path: dist
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 35
+          target: google_apis
+          arch: x86_64
+          disable-animations: true
+          script: bash scripts/android-smoke-test.sh
+      - name: Report the test failure
+        if: failure()
+        run: scripts/ci-annotate.sh smoke.log
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: android-screenshot
+          path: dist/android-screenshot.png
+          if-no-files-found: ignore
+
+  publish:
+    name: Publish preview APK
+    needs: [apk, emulator]
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v7
+        with:
+          name: tidepool-android
+          path: dist
+      - uses: actions/download-artifact@v7
+        with:
+          name: android-screenshot
+          path: dist
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          BRANCH: ${{ github.head_ref || github.ref_name }}
+        run: |
+          tag=android-preview
+          notes="Tidepool for Android, preview build from \`$BRANCH\` ($(git rev-parse --short HEAD), run ${{ github.run_number }}). On the phone: download tidepool-android.apk and open it to install."
+          if gh release view "$tag" >/dev/null 2>&1; then
+            gh release edit "$tag" --notes "$notes"
+          else
+            gh release create "$tag" --prerelease --title "Tidepool for Android (preview)" --notes "$notes" --target "${{ github.sha }}"
+          fi
+          gh release upload "$tag" dist/tidepool-android.apk dist/android-screenshot.png --clobber

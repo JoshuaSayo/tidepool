@@ -16,6 +16,9 @@ export const tide = {
   line: "rgba(145, 164, 191, 0.16)",
 };
 
+/** Narrow screens (MUI's xs). */
+const PHONE = "@media (max-width: 599.95px)";
+
 export const tideGradient = `linear-gradient(135deg, ${tide.tealLight} 0%, ${tide.teal} 45%, #4f8cff 100%)`;
 
 const fontFamily = [
@@ -181,16 +184,48 @@ export const tidepoolTheme = createTheme({
     },
     MuiDialog: {
       styleOverrides: {
+        // A dark, blurred backdrop so the page behind doesn't read through.
+        root: {
+          "& > .MuiBackdrop-root": {
+            backgroundColor: alpha("#02060c", 0.8),
+            backdropFilter: "blur(4px)",
+          },
+        },
         paper: {
           backgroundColor: tide.deep,
           border: `1px solid ${tide.line}`,
           borderRadius: 18,
           boxShadow: `0 30px 80px -20px ${alpha("#000", 0.8)}`,
+          // Phones: use the width, keep a small margin.
+          [PHONE]: {
+            margin: 12,
+            maxHeight: "calc(100% - 24px)",
+            maxWidth: "calc(100% - 24px)",
+          },
+        },
+        paperFullWidth: {
+          [PHONE]: { width: "calc(100% - 24px)" },
         },
       },
     },
     MuiDialogTitle: {
-      styleOverrides: { root: { fontWeight: 700 } },
+      styleOverrides: {
+        root: {
+          fontWeight: 700,
+          lineHeight: 1.3,
+          [PHONE]: { fontSize: "1.1rem", padding: "18px 18px 12px", gap: 4 },
+        },
+      },
+    },
+    MuiDialogContent: {
+      styleOverrides: {
+        root: { [PHONE]: { paddingLeft: 18, paddingRight: 18 } },
+      },
+    },
+    MuiDialogActions: {
+      styleOverrides: {
+        root: { [PHONE]: { padding: "12px 18px" } },
+      },
     },
     MuiTableCell: {
       styleOverrides: {

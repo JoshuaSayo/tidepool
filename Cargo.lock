@@ -1890,6 +1890,7 @@ dependencies = [
  "tracing-subscriber",
  "unicode-normalization",
  "url",
+ "webpki-root-certs",
 ]
 
 [[package]]

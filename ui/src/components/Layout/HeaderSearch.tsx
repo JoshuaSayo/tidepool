@@ -89,6 +89,7 @@ export const HeaderSearch = () => {
           </Stack>
 
           <Box
+            className="tp-header-tools"
             sx={{
               flex: "0 0 auto",
               display: "flex",

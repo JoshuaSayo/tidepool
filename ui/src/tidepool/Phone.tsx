@@ -39,6 +39,7 @@ import {
 import { TIDARR_API_URL } from "src/contants";
 import { handleForbidden, withAuthHeader } from "src/helpers/auth-utils";
 
+import { isAndroidApp } from "./android";
 import { tide } from "./theme";
 
 type TsPeer = {
@@ -153,6 +154,11 @@ const songFolder = (rel: string) => rel.split("/").slice(0, -1).join(" / ");
 
 /** Header button: a phone with a dot (green: up to date, amber: songs waiting). */
 export function PhoneButton() {
+  // The Android app already runs on the phone: nothing to sync to.
+  return isAndroidApp() ? null : <PhoneButtonInner />;
+}
+
+function PhoneButtonInner() {
   const [open, setOpen] = useState(false);
   const { status } = usePhoneStatus(30_000);
   const waiting = status?.devices.reduce((n, d) => n + d.waiting, 0) ?? 0;

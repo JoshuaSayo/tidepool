@@ -26,6 +26,8 @@ import { tidepoolTheme as darkTheme } from "./tidepool/theme";
 
 import "./index.css";
 import "./tidepool/tidepool.css";
+import { isAndroidApp } from "./tidepool/android";
+import { PhoneSettings } from "./tidepool/PhoneShell";
 
 function DefaultLayout() {
   return (
@@ -60,7 +62,7 @@ root.render(
                     <Route path="/album/:id" element={<PageAlbum />} />
                     <Route path="/track/:id" element={<PageTrack />} />
                     <Route path="/processing" element={<PageProcessing />} />
-                    <Route path="/parameters" element={<Parameters />} />
+                    <Route path="/parameters" element={isAndroidApp() ? <PhoneSettings /> : <Parameters />} />
                   </Route>
                 </Route>
               </Routes>
