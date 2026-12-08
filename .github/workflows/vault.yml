@@ -1,0 +1,49 @@
+# Rebuilds the Graphify part of the Obsidian vault and publishes it as
+# tidepool-vault.zip on the "vault-latest" release. Set the repository variable
+# VAULT_SEMANTIC=true (and secret ANTHROPIC_API_KEY) for named clusters and
+# doc extraction; otherwise it maps code only, which needs no API key.
+name: Vault
+
+on:
+  push:
+    branches: [main]
+    paths: ['src/**', 'vault/**', 'upstream.lock', 'scripts/build_vault.py']
+  schedule:
+    - cron: '41 6 * * 1'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: vault
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - run: pip install 'graphifyy==0.9.123'
+      - name: Build vault/graph
+        env:
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+        run: |
+          if [ "${{ vars.VAULT_SEMANTIC }}" = "true" ] && [ -n "$ANTHROPIC_API_KEY" ]; then
+            python scripts/build_vault.py --semantic
+          else
+            python scripts/build_vault.py
+          fi
+      - name: Publish tidepool-vault.zip
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          (cd vault && zip -qr ../tidepool-vault.zip . -x '.obsidian/workspace*')
+          if ! gh release view vault-latest >/dev/null 2>&1; then
+            gh release create vault-latest --prerelease --title "Second brain (Obsidian vault)" \
+              --notes "Unzip and open the folder in Obsidian. Rebuilt automatically; see vault/Home.md." --target "${{ github.sha }}"
+          fi
+          gh release upload vault-latest tidepool-vault.zip --clobber
