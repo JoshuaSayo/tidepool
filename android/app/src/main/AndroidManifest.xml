@@ -9,6 +9,8 @@
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.WAKE_LOCK" />
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
+    <!-- Updates: hands a new release's APK to Android's installer (the person confirms). -->
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
     <!-- One-tap system dialog: let Tidepool run in the background unoptimized. -->
     <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
     <!-- Songs go straight into Music folders on the phone or SD card. -->
@@ -69,5 +71,10 @@
                 <action android:name="android.intent.action.BOOT_COMPLETED" />
             </intent-filter>
         </receiver>
+
+        <!-- Result of installing an update. -->
+        <receiver
+            android:name=".AppUpdate"
+            android:exported="false" />
     </application>
 </manifest>

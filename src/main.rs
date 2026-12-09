@@ -20,6 +20,7 @@ mod server;
 mod settings;
 mod sync;
 mod tidal;
+mod update;
 mod upgrade;
 
 #[cfg(target_os = "android")]
@@ -142,6 +143,11 @@ async fn run(args: Args, paths: paths::Paths) -> Result<()> {
     let laptop = laptop::Laptop::load(paths.root.join("laptop.json"), http.clone(), config.clone(), queue.clone());
     laptop.start();
     let upgrade = upgrade::Upgrade::load(paths.root.join("upgrade.json"), api.clone(), queue.clone());
+    update::clean_up();
+    // Restart with the same options (the new version adds --no-browser).
+    let restart_args: Vec<String> = std::env::args().skip(1).filter(|a| a != "--no-browser").collect();
+    let updater = update::Updater::load(paths.root.join("update.json"), http.clone(), queue.clone(), restart_args);
+    updater.start();
 
     let security = server::security::Security::new(&paths.root, paths.api_key_file.clone());
     if security.auth_active() {
@@ -161,6 +167,7 @@ async fn run(args: Args, paths: paths::Paths) -> Result<()> {
         phone,
         laptop,
         upgrade,
+        updater,
         security,
         base_path: base_path.clone(),
         startup_output: output.join("\n"),
@@ -169,8 +176,25 @@ async fn run(args: Args, paths: paths::Paths) -> Result<()> {
     let port = args.port.or_else(|| settings::env("PORT").parse().ok()).unwrap_or(8484);
     let host = args.host.clone().or_else(|| Some(settings::env("HOST")).filter(|h| !h.is_empty())).unwrap_or_else(|| "127.0.0.1".into());
     let addr: SocketAddr = format!("{host}:{port}").parse().with_context(|| format!("invalid address {host}:{port}"))?;
+    // Right after an update the old version may still hold the port for a moment.
+    let tries = if std::env::var_os("TIDEPOOL_RESTARTED").is_some() { 40 } else { 1 };
+    let mut bound = None;
+    for i in 0..tries {
+        match tokio::net::TcpListener::bind(addr).await {
+            Ok(l) => {
+                bound = Some(Ok(l));
+                break;
+            }
+            Err(e) => {
+                bound = Some(Err(e));
+                if i + 1 < tries {
+                    tokio::time::sleep(Duration::from_millis(250)).await;
+                }
+            }
+        }
+    }
     let listener =
-        tokio::net::TcpListener::bind(addr).await.with_context(|| format!("could not listen on {addr} (is Tidepool already running?)"))?;
+        bound.expect("at least one try").with_context(|| format!("could not listen on {addr} (is Tidepool already running?)"))?;
     let shown_host = if host == "0.0.0.0" { "localhost" } else { host.as_str() };
     let url = format!("http://{shown_host}:{port}{base_path}/");
     tracing::info!("⚡️ Tidepool is running at {url}");

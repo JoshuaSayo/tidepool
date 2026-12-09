@@ -81,6 +81,21 @@ address of the "Oops" page Tidal lands on. Dolby Atmos still uses the main
 login, since the Android client gets no Atmos: with `atmos_filter = "allow"`,
 songs that have an Atmos mix come in Atmos, the rest in 24-bit stereo.
 
+At Max quality Tidepool also pauses between songs (`max_pacing`, default
+`"normal"`: 3-8 s between songs and a 1 minute break every 30), since Tidal has
+suspended accounts that pull hi-res streams back to back. Set it to `"short"`,
+`"long"` or `"off"` in Settings.
+
+### Updates
+
+Tidepool checks its GitHub releases a minute after starting and every 6 hours.
+On a PC, with **Update automatically** on (Settings, the default), it downloads
+the new version once nothing is downloading, checks its SHA-256, swaps it in
+(the old program is kept as `tidepool.exe.old` until the next start) and
+restarts. **Update now** does it right away. The Android app downloads the new
+APK and opens Android's installer, which asks for one tap; the first time,
+Android asks you to allow installs from Tidepool.
+
 `{title}` includes the version (e.g. "Song (Live)"). Videos use
 `templates.video` when it is set.
 

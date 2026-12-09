@@ -5,6 +5,7 @@
 //! the item's processing folder, tags them, and writes covers and m3u files.
 
 pub mod flac;
+pub mod pacing;
 pub mod song_match;
 pub mod stream;
 pub mod tags;
@@ -529,6 +530,14 @@ impl Engine {
             _ => has_atmos,
         };
         let hires = quality == "HI_RES_LOSSLESS" && !wants_atmos && self.api.auth.hires_worth_trying();
+        if quality == "HI_RES_LOSSLESS" {
+            if let Some(p) = pacing::Pacing::from_setting(&self.cfg.download.max_pacing) {
+                pacing::wait_turn(p, |secs, songs| {
+                    self.log(format!("⏸️ Taking a {secs} s break after {songs} songs, so Tidal doesn't flag the account"))
+                })
+                .await;
+            }
+        }
         let stream = self.api.track_stream(t.id, quality, self.atmos_filter == "none", hires).await?;
         let atmos = stream.audio_mode == "DOLBY_ATMOS";
         if (self.atmos_filter == "none" && atmos) || (self.atmos_filter == "only" && !atmos) {

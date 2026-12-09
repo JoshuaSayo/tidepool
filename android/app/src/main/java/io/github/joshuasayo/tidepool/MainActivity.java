@@ -438,6 +438,18 @@ public class MainActivity extends Activity {
             return PhoneRules.json(MainActivity.this, DeviceSongs.count());
         }
 
+        /** Download the APK of a new release and open Android's installer. */
+        @JavascriptInterface
+        public void installUpdate(String url, String sha256) {
+            main.post(() -> AppUpdate.start(MainActivity.this, url, sha256));
+        }
+
+        /** `{ state: ""|downloading|installing|permission|failed, error }` */
+        @JavascriptInterface
+        public String updateState() {
+            return AppUpdate.stateJson();
+        }
+
         @JavascriptInterface
         public String setPhoneSetting(String key, boolean on) {
             if (PhoneRules.known(key)) {

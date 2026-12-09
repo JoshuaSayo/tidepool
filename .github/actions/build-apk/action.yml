@@ -1,0 +1,62 @@
+# Builds dist/tidepool-android.apk (UI, Rust engine, Gradle). Used by the
+# Android and Release workflows. Needs a checkout with full history: the
+# version code is 1000 + the number of commits, so every newer build installs
+# over an older one, previews and releases alike.
+name: Build APK
+description: Build the Tidepool Android APK
+inputs:
+  keystore:
+    description: base64 keystore (optional)
+    required: false
+  keystore-password:
+    description: keystore password (optional)
+    required: false
+runs:
+  using: composite
+  steps:
+    - uses: pnpm/action-setup@v6
+      with:
+        package_json_file: ui/package.json
+    - uses: actions/setup-node@v7
+      with:
+        node-version: '22.x'
+        cache: pnpm
+        cache-dependency-path: ui/pnpm-lock.yaml
+    - run: pnpm install --frozen-lockfile && pnpm build
+      shell: bash
+      working-directory: ui
+    - uses: dtolnay/rust-toolchain@stable
+      with:
+        targets: aarch64-linux-android,x86_64-linux-android
+    - uses: Swatinem/rust-cache@v2
+      with:
+        key: android
+    - name: Signing key
+      shell: bash
+      env:
+        KEYSTORE: ${{ inputs.keystore }}
+        PASSWORD: ${{ inputs.keystore-password }}
+      run: |
+        if [ -n "$KEYSTORE" ]; then
+          echo "$KEYSTORE" | base64 -d > "$RUNNER_TEMP/tidepool.jks"
+          echo "TIDEPOOL_KEYSTORE=$RUNNER_TEMP/tidepool.jks" >> "$GITHUB_ENV"
+          echo "TIDEPOOL_KEYSTORE_PASSWORD=$PASSWORD" >> "$GITHUB_ENV"
+        else
+          echo "No ANDROID_KEYSTORE_BASE64 secret: signing with android/preview.keystore"
+        fi
+    - name: Build
+      shell: bash
+      run: |
+        set -o pipefail
+        export TIDEPOOL_VERSION_CODE=$((1000 + $(git rev-list --count HEAD)))
+        echo "Version code: $TIDEPOOL_VERSION_CODE"
+        export ANDROID_NDK_HOME="${ANDROID_NDK_HOME:-$ANDROID_NDK_LATEST_HOME}"
+        echo "NDK: $ANDROID_NDK_HOME"
+        # Gradle 8.14 runs on JDK 17-24; the runner's default may be newer.
+        export JAVA_HOME="${JAVA_HOME_21_X64:-${JAVA_HOME_17_X64:-$JAVA_HOME}}"
+        "$JAVA_HOME/bin/java" -version
+        scripts/build-android.sh 2>&1 | tee build.log
+    - name: Report the build error
+      if: failure()
+      shell: bash
+      run: scripts/ci-annotate.sh build.log

@@ -1,5 +1,6 @@
 # Builds and publishes a release when the version in Cargo.toml changes on main
-# (or when run by hand). Zips for Windows, macOS and Linux.
+# (or when run by hand). Zips for Windows, macOS and Linux, the plain programs
+# (what Tidepool's own updater downloads) and the Android APK.
 name: Release
 
 on:
@@ -82,16 +83,35 @@ jobs:
           cp -r licenses "$dir/"
           if [ "${{ runner.os }}" = "Windows" ]; then
             7z a "tidepool-${{ matrix.name }}.zip" "$dir" >/dev/null
+            cp "$dir/${{ matrix.exe }}" "tidepool-${{ matrix.name }}.exe"
           else
             tar czf "tidepool-${{ matrix.name }}.tar.gz" "$dir"
+            cp "$dir/${{ matrix.exe }}" "tidepool-${{ matrix.name }}"
           fi
       - uses: actions/upload-artifact@v7
         with:
           name: bin-${{ matrix.name }}
-          path: tidepool-${{ matrix.name }}.*
+          path: tidepool-${{ matrix.name }}*
+
+  apk:
+    needs: check
+    if: needs.check.outputs.exists == 'false'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - uses: ./.github/actions/build-apk
+        with:
+          keystore: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          keystore-password: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+      - uses: actions/upload-artifact@v7
+        with:
+          name: bin-android
+          path: dist/tidepool-android.apk
 
   publish:
-    needs: [check, build]
+    needs: [check, build, apk]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7

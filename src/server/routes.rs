@@ -405,6 +405,38 @@ pub async fn laptop_sync(State(st): State<Arc<AppState>>, raw: Bytes) -> ApiResu
     Ok(Json(st.laptop.status()).into_response())
 }
 
+// ---- Updates (Tidepool) ----
+
+pub async fn update_status(State(st): State<Arc<AppState>>) -> Json<Value> {
+    Json(st.updater.status())
+}
+
+/// `{ "auto": bool }`
+pub async fn update_settings(State(st): State<Arc<AppState>>, raw: Bytes) -> ApiResult {
+    let map = body(&raw, &["auto"])?;
+    st.updater.set_auto(map.get("auto").and_then(Value::as_bool).unwrap_or(true));
+    Ok(Json(st.updater.status()).into_response())
+}
+
+pub async fn update_check(State(st): State<Arc<AppState>>) -> Json<Value> {
+    let _ = st.updater.check().await;
+    Json(st.updater.status())
+}
+
+/// Install now (PC): downloads, then restarts without waiting for downloads.
+pub async fn update_install(State(st): State<Arc<AppState>>) -> ApiResult {
+    let updater = st.updater.clone();
+    if !updater.status()["available"].as_bool().unwrap_or(false) {
+        let _ = updater.check().await;
+    }
+    tokio::spawn(async move {
+        if let Err(e) = updater.install(true).await {
+            tracing::warn!("Update failed: {e:#}");
+        }
+    });
+    Ok(Json(st.updater.status()).into_response())
+}
+
 // ---- Max quality sign-in (Tidepool) ----
 
 async fn hires_json(st: &AppState) -> Value {

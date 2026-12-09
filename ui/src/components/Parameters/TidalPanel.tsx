@@ -11,7 +11,9 @@ import { Alert, Box, Button } from "@mui/material";
 import { useApiFetcher } from "src/provider/ApiFetcherProvider";
 import { useConfigProvider } from "src/provider/ConfigProvider";
 import { useHistoryProvider } from "src/provider/HistoryProvider";
+import { isAndroidApp } from "src/tidepool/android";
 import { DownloadSettings } from "src/tidepool/DownloadSettings";
+import { Updates } from "src/tidepool/Updates";
 
 import { ModuleTitle } from "../TidalModule/Title";
 
@@ -39,6 +41,7 @@ export default function TidalPanel() {
 
   return (
     <>
+      {!isAndroidApp() && <Updates />}
       <DownloadSettings />
       <ModuleTitle title="Tiddl configuration" />
       {tokenMissing && (
