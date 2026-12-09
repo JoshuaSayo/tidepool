@@ -135,6 +135,19 @@ fn sort_copies(
     (None, lower)
 }
 
+/// The same file (Windows paths ignore case and slash direction).
+fn same_path(a: &Path, b: &Path) -> bool {
+    let norm = |p: &Path| {
+        let s = p.to_string_lossy().replace('\\', "/");
+        if cfg!(windows) {
+            s.to_lowercase()
+        } else {
+            s
+        }
+    };
+    norm(a) == norm(b)
+}
+
 /// The old file an "Upgrade old songs" download replaces, with its quality.
 async fn planned_copy(path: String) -> Vec<(crate::device_songs::Song, crate::device_songs::Quality)> {
     tokio::task::spawn_blocking(move || {
@@ -484,7 +497,12 @@ impl Engine {
             if FLAC_QUALITIES.contains(&quality) && FLAC_QUALITIES.contains(&t.audio_quality.as_str()) { ".flac" } else { ".m4a" };
         let existing = self.resolve(&self.cfg.download.scan_path(), &format!("{rel}{predicted}"));
         let mut verb = "Downloaded";
-        if existing.exists() {
+        // "Upgrade old songs" for a file at this very path (16-bit FLAC to
+        // 24-bit): download it anyway; the old one is moved aside after.
+        let upgrading_in_place = planned.as_deref().is_some_and(|p| same_path(Path::new(p), &existing));
+        if upgrading_in_place {
+            verb = "Upgraded";
+        } else if existing.exists() {
             if self.cfg.download.skip_existing {
                 self.counters.existing.fetch_add(1, Ordering::Relaxed);
                 self.log(format!("⏭️ Exists {} → {}", t.title, existing.display()));
@@ -600,7 +618,8 @@ impl Engine {
                 }
                 continue;
             }
-            if !new_q.as_ref().is_some_and(|n| crate::device_songs::better(n.score, q.score)) {
+            let better = if is_planned { crate::device_songs::better_upgrade } else { crate::device_songs::better };
+            if !new_q.as_ref().is_some_and(|n| better(n.score, q.score)) {
                 self.log(format!("ℹ️ Kept {} ({}): the download isn't better", song.path, q.label));
                 if is_planned {
                     crate::upgrade::finished(t.id, "kept", None);
@@ -608,7 +627,9 @@ impl Engine {
                 continue;
             }
             let title = t.title.clone();
-            let result = tokio::task::spawn_blocking(move || crate::device_songs::set_aside(&old, &title))
+            // On a PC the old file goes next to the library, not into it.
+            let library = crate::device_songs::current().is_none().then(|| self.cfg.download.scan_path());
+            let result = tokio::task::spawn_blocking(move || crate::device_songs::set_aside_in(&old, &title, library.as_deref()))
                 .await
                 .map_err(|e| e.to_string())
                 .and_then(|r| r.map_err(|e| e.to_string()));

@@ -222,11 +222,22 @@ pub fn better(new: u32, old: u32) -> bool {
     old < 1000 && (new >= 1000 || new > old + 64)
 }
 
+/// For a song the user picked in "Upgrade old songs": also a 24-bit copy over a
+/// 16-bit one.
+pub fn better_upgrade(new: u32, old: u32) -> bool {
+    better(new, old) || (new > 1000 && old == 1000)
+}
+
 /// Moves a replaced copy to the "Tidepool replaced" folder on its own storage
 /// (keeping its folders), and notes it for the app, which tells Android's
-/// media library. Returns where it went.
-pub fn set_aside(old: &Path, title: &str) -> std::io::Result<PathBuf> {
-    let (root, rel) = volume_split(old);
+/// media library. Returns where it went. On a PC, with the music library
+/// folder: the folder is next to the library (out of the music players'
+/// sight), keeping the old file's folders inside the library.
+pub fn set_aside_in(old: &Path, title: &str, library: Option<&Path>) -> std::io::Result<PathBuf> {
+    let (root, rel) = match library.and_then(|lib| old.strip_prefix(lib).ok().map(|rel| (lib, rel))) {
+        Some((lib, rel)) => (lib.parent().unwrap_or(lib).to_path_buf(), rel.to_path_buf()),
+        None => volume_split(old),
+    };
     let dir = root.join(REPLACED_DIR);
     std::fs::create_dir_all(&dir)?;
     let nomedia = dir.join(".nomedia");
@@ -286,6 +297,18 @@ mod tests {
     use super::*;
     use crate::tidal::models::ArtistRef;
 
+    #[test]
+    fn set_aside_next_to_the_library() {
+        let dir = tempfile::tempdir().unwrap();
+        let lib = dir.path().join("Tidepool");
+        std::fs::create_dir_all(lib.join("Artist")).unwrap();
+        let old = lib.join("Artist").join("Song.flac");
+        std::fs::write(&old, b"x").unwrap();
+        let moved = set_aside_in(&old, "Song", Some(&lib)).unwrap();
+        assert_eq!(moved, dir.path().join(REPLACED_DIR).join("Artist").join("Song.flac"));
+        assert!(!old.exists() && moved.exists());
+    }
+
     fn track(title: &str, version: Option<&str>, artist: &str, duration: u64) -> Track {
         Track {
             title: title.into(),
@@ -335,6 +358,9 @@ mod tests {
         assert!(!better(320, 320));
         assert!(!better(320, 256));
         assert!(!better(1100, 1000)); // never touch lossless copies
+        assert!(better_upgrade(1100, 1000)); // unless the user picked the song
+        assert!(!better_upgrade(1000, 1000));
+        assert!(!better_upgrade(1100, 1100));
         assert!(!better(1000, 1000));
     }
 
@@ -401,13 +427,13 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let old = dir.path().join("Clairo - Sofia.mp3");
         std::fs::write(&old, b"old").unwrap();
-        let moved = set_aside(&old, "Sofia").unwrap();
+        let moved = set_aside_in(&old, "Sofia", None).unwrap();
         assert!(!old.exists());
         assert_eq!(moved, dir.path().join(REPLACED_DIR).join("Clairo - Sofia.mp3"));
         assert!(dir.path().join(REPLACED_DIR).join(".nomedia").exists());
         // A second copy with the same name doesn't overwrite the first.
         std::fs::write(&old, b"old2").unwrap();
-        let moved2 = set_aside(&old, "Sofia").unwrap();
+        let moved2 = set_aside_in(&old, "Sofia", None).unwrap();
         assert_eq!(moved2, dir.path().join(REPLACED_DIR).join("Clairo - Sofia (2).mp3"));
         assert_eq!(std::fs::read(moved).unwrap(), b"old");
     }

@@ -49,7 +49,7 @@ export function useAndroidAutoUpdate() {
   useEffect(() => {
     if (!isAndroidApp() || !androidCanUpdate()) return;
     const t = setTimeout(async () => {
-      const s = await call("GET", "/api/tidepool/update");
+      const s = await call("GET", "/tidepool/update");
       if (!s?.available || !s.auto || !s.latest?.url) return;
       if (localStorage.getItem(ASKED_KEY) === s.latest.version) return;
       localStorage.setItem(ASKED_KEY, s.latest.version);
@@ -78,7 +78,7 @@ export function Updates() {
   const restarting = useRef(false);
 
   const load = useCallback(async () => {
-    const s = await call("GET", "/api/tidepool/update");
+    const s = await call("GET", "/tidepool/update");
     if (s) setStatus(s);
     else if (restarting.current) setStatus((p) => (p ? { ...p, activity: "installing" } : p));
     setPhone(androidUpdateState());
@@ -109,7 +109,7 @@ export function Updates() {
 
   const check = async () => {
     setChecking(true);
-    const s = await call("POST", "/api/tidepool/update/check");
+    const s = await call("POST", "/tidepool/update/check");
     setChecking(false);
     if (s) setStatus(s);
   };
@@ -118,11 +118,11 @@ export function Updates() {
       if (latest?.url) androidInstallUpdate(latest.url, latest.sha256);
       return;
     }
-    const s = await call("POST", "/api/tidepool/update/install");
+    const s = await call("POST", "/tidepool/update/install");
     if (s) setStatus(s);
   };
   const setAuto = async (auto: boolean) => {
-    const s = await call("POST", "/api/tidepool/update", { auto });
+    const s = await call("POST", "/tidepool/update", { auto });
     if (s) setStatus(s);
   };
 
