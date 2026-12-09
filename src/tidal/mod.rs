@@ -151,7 +151,14 @@ impl TidalApi {
             self.wait_turn().await;
             attempt += 1;
             let token = if hires { self.auth.hires_token(None).await? } else { self.auth.get().await.token.unwrap_or_default() };
-            let mut req = self.http.get(format!("{}/{endpoint}", self.base)).bearer_auth(&token).header("Accept", "application/json");
+            // One API call never hangs: a stalled connection (or name lookup)
+            // fails after a minute and is retried below.
+            let mut req = self
+                .http
+                .get(format!("{}/{endpoint}", self.base))
+                .bearer_auth(&token)
+                .header("Accept", "application/json")
+                .timeout(Duration::from_secs(60));
             if hires {
                 req = req.header("X-Tidal-Token", crate::auth::hires_client_credentials().0);
             }

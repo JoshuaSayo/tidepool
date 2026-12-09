@@ -72,7 +72,7 @@ type UpgradeStatus = {
   phone?: boolean;
   includeCd?: boolean;
   running: boolean;
-  progress: { done: number; total: number; current: string } | null;
+  progress: { done: number; total: number; current: string; waiting?: string | null; updatedAt?: number } | null;
   scannedAt: number;
   haveBetter: number;
   error: string | null;
@@ -229,6 +229,17 @@ export function UpgradeOldSongs() {
               Stop
             </Button>
           </Stack>
+          {p?.waiting && (
+            <Typography variant="body2" sx={{ color: AMBER, mt: 0.5 }}>
+              {p.waiting} The search carries on by itself.
+            </Typography>
+          )}
+          {!p?.waiting && !!p?.updatedAt && Date.now() / 1000 - p.updatedAt > 120 && (
+            <Typography variant="body2" sx={{ color: AMBER, mt: 0.5 }}>
+              No progress for {Math.round((Date.now() / 1000 - p.updatedAt) / 60)} min. Check the connection; Stop and &quot;Look for new
+              songs&quot; carries on where it left off.
+            </Typography>
+          )}
         </Box>
       ) : (
         <>
