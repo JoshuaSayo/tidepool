@@ -34,7 +34,11 @@ use crate::tidal::TidalApi;
 static CURRENT: OnceLock<Arc<Upgrade>> = OnceLock::new();
 
 /// Wait between Tidal searches, to stay well under its rate limits.
-const SEARCH_GAP: Duration = Duration::from_millis(350);
+const SEARCH_GAP: Duration = Duration::from_millis(600);
+
+/// Longest wait for one file's tags (SD cards can be slow; damaged files can
+/// make the tag reader spin).
+const READ_TIMEOUT: Duration = Duration::from_secs(30);
 
 /// Anything shorter is an alarm, ringtone or other sound, not a song.
 const MIN_SONG_SECS: u64 = 60;
@@ -97,6 +101,9 @@ struct Saved {
     error: Option<String>,
     /// The last scan also looked at 16-bit FLAC.
     include_cd: bool,
+    /// Files that took too long to read (a damaged file can make the tag
+    /// reader spin): skipped from then on.
+    unreadable: Vec<String>,
 }
 
 #[derive(Debug, Clone, Default, Serialize)]
@@ -105,6 +112,10 @@ struct Progress {
     done: usize,
     total: usize,
     current: String,
+    /// Why the scan is waiting (Tidal asked to slow down), if it is.
+    waiting: Option<String>,
+    /// When the scan last moved on (Unix seconds), to tell slow from stuck.
+    updated_at: i64,
 }
 
 pub struct Upgrade {
@@ -170,7 +181,7 @@ impl Upgrade {
         self.stop.store(false, Ordering::Relaxed);
         let me = self.clone();
         tokio::spawn(async move {
-            let error = me.run_scan(fresh, include_cd).await.err().map(|e| format!("{e:#}"));
+            let error = me.clone().run_scan(fresh, include_cd).await.err().map(|e| format!("{e:#}"));
             {
                 let mut s = me.saved.lock().unwrap();
                 s.error = error;
@@ -183,6 +194,12 @@ impl Upgrade {
         Ok(())
     }
 
+    async fn stopped(&self) {
+        while !self.stop.load(Ordering::Relaxed) {
+            tokio::time::sleep(Duration::from_millis(500)).await;
+        }
+    }
+
     pub fn stop(&self) {
         self.stop.store(true, Ordering::Relaxed);
     }
@@ -190,10 +207,20 @@ impl Upgrade {
     fn set_progress(&self, f: impl FnOnce(&mut Progress)) {
         if let Some(p) = self.running.lock().unwrap().as_mut() {
             f(p);
+            p.updated_at = chrono::Utc::now().timestamp();
         }
     }
 
-    async fn run_scan(&self, fresh: bool, include_cd: bool) -> Result<()> {
+    async fn run_scan(self: Arc<Self>, fresh: bool, include_cd: bool) -> Result<()> {
+        // Tidal's rate-limit pauses show in the progress instead of looking stuck.
+        let me = Arc::downgrade(&self);
+        let api = self.api.with_notice(Arc::new(move |line: String| {
+            if let Some(me) = me.upgrade() {
+                let text = line.trim_start_matches(|c: char| !c.is_alphanumeric()).to_string();
+                me.set_progress(|p| p.waiting = Some(text));
+            }
+        }));
+        let unreadable: std::collections::HashSet<String> = self.saved.lock().unwrap().unreadable.iter().cloned().collect();
         let idx = match device_songs::current() {
             Some(idx) => idx,
             None if on_phone() => bail!("No song list from the app"),
@@ -235,7 +262,11 @@ impl Upgrade {
             self.set_progress(|p| {
                 p.done = i;
                 p.current = format!("{} – {}", song.artist, song.title);
+                p.waiting = None;
             });
+            if unreadable.contains(&song.path) {
+                continue;
+            }
             // Searched before and unchanged: keep the result (and anything queued or done).
             if let Some(c) = before.get(&song.path).filter(|c| c.old.size == song.size) {
                 if !fresh || c.status != "found" && c.status != "not_found" {
@@ -245,7 +276,16 @@ impl Upgrade {
             }
             let path = PathBuf::from(&song.path);
             let s2 = song.clone();
-            let Some(old) = tokio::task::spawn_blocking(move || read_old(&path, &s2)).await.ok().flatten() else { continue };
+            let read = tokio::time::timeout(READ_TIMEOUT, tokio::task::spawn_blocking(move || read_old(&path, &s2))).await;
+            let old = match read {
+                Ok(r) => r.ok().flatten(),
+                Err(_) => {
+                    tracing::warn!("Upgrade scan: reading {} took too long, skipping it", song.path);
+                    self.saved.lock().unwrap().unreadable.push(song.path.clone());
+                    None
+                }
+            };
+            let Some(old) = old else { continue };
             // 16-bit FLAC only when asked, and only for 24-bit on Tidal (below).
             let cd = old.score == 1000;
             if old.score > 1000 || cd && !include_cd {
@@ -259,7 +299,7 @@ impl Upgrade {
                 have_better += 1;
                 continue;
             }
-            let found = match self.lookup(&old).await {
+            let found = match self.lookup(&api, &old).await {
                 Ok(f) => {
                     failures = 0;
                     f
@@ -273,6 +313,9 @@ impl Upgrade {
                     None
                 }
             };
+            if self.stop.load(Ordering::Relaxed) {
+                continue; // stopped mid-search: not "not found"
+            }
             if cd && !found.as_ref().is_some_and(|(_, _, t)| quality_rank(t) >= 3) {
                 // Not in 24-bit on Tidal (or not found): nothing to gain.
                 tokio::time::sleep(SEARCH_GAP).await;
@@ -300,7 +343,7 @@ impl Upgrade {
     }
 
     /// Searches Tidal for an old song: artist and title, then the title alone.
-    async fn lookup(&self, old: &OldSong) -> Result<Option<(&'static str, String, Track)>> {
+    async fn lookup(&self, api: &TidalApi, old: &OldSong) -> Result<Option<(&'static str, String, Track)>> {
         let main = old_artists(&old.artist).into_iter().nth(1).unwrap_or_default();
         let title = base_or_title(&old.title);
         let mut queries = vec![format!("{main} {title}").trim().to_string()];
@@ -308,7 +351,11 @@ impl Upgrade {
             queries.push(title.clone());
         }
         for q in queries {
-            let tracks = self.api.search_tracks(&q, 20).await?;
+            // Stop works even while Tidal makes the scan wait.
+            let tracks = tokio::select! {
+                r = api.search_tracks(&q, 20) => r?,
+                _ = self.stopped() => return Ok(None),
+            };
             if let Some((c, r, t)) = best_match(old, &tracks) {
                 return Ok(Some((c, r, t.clone())));
             }
