@@ -520,7 +520,16 @@ impl Engine {
 
         // tiddl skipped tracks that have an Atmos mix when the filter is "none";
         // asking for stereo downloads them in stereo instead.
-        let stream = self.api.track_stream(t.id, quality, self.atmos_filter == "none").await?;
+        // Max quality needs the hi-res client, which gets no Dolby Atmos: use
+        // it unless this track should come in Atmos (tiddl#427 / Tidarr#877).
+        let has_atmos = t.media_metadata.tags.iter().any(|x| x == "DOLBY_ATMOS");
+        let wants_atmos = match self.atmos_filter.as_str() {
+            "none" => false,
+            "only" => true,
+            _ => has_atmos,
+        };
+        let hires = quality == "HI_RES_LOSSLESS" && !wants_atmos && self.api.auth.hires_worth_trying();
+        let stream = self.api.track_stream(t.id, quality, self.atmos_filter == "none", hires).await?;
         let atmos = stream.audio_mode == "DOLBY_ATMOS";
         if (self.atmos_filter == "none" && atmos) || (self.atmos_filter == "only" && !atmos) {
             self.log(format!("Skipping {} due to Dolby Atmos filter '{}'", t.title, self.atmos_filter));

@@ -139,21 +139,23 @@ impl TidalApi {
     }
 
     pub async fn get_value(&self, endpoint: &str, params: &[(&str, String)]) -> Result<Value> {
+        self.get_value_as(endpoint, params, false).await
+    }
+
+    /// Like [`Self::get_value`], with the hi-res client's token when `hires`.
+    async fn get_value_as(&self, endpoint: &str, params: &[(&str, String)], hires: bool) -> Result<Value> {
         let mut refreshed = false;
         let mut attempt = 0;
         let mut rate_tries = 0;
         loop {
             self.wait_turn().await;
             attempt += 1;
-            let token = self.auth.get().await.token.unwrap_or_default();
-            let res = self
-                .http
-                .get(format!("{}/{endpoint}", self.base))
-                .bearer_auth(&token)
-                .header("Accept", "application/json")
-                .query(params)
-                .send()
-                .await;
+            let token = if hires { self.auth.hires_token(None).await? } else { self.auth.get().await.token.unwrap_or_default() };
+            let mut req = self.http.get(format!("{}/{endpoint}", self.base)).bearer_auth(&token).header("Accept", "application/json");
+            if hires {
+                req = req.header("X-Tidal-Token", crate::auth::hires_client_credentials().0);
+            }
+            let res = req.query(params).send().await;
             let res = match res {
                 Ok(r) => r,
                 Err(e) => {
@@ -167,7 +169,11 @@ impl TidalApi {
             let status = res.status().as_u16();
             if status == 401 && !refreshed {
                 refreshed = true;
-                self.auth.refresh(Some(&token)).await?;
+                if hires {
+                    self.auth.hires_token(Some(&token)).await?;
+                } else {
+                    self.auth.refresh(Some(&token)).await?;
+                }
                 continue;
             }
             if status == 429 {
@@ -300,13 +306,38 @@ impl TidalApi {
     }
     /// With `stereo_only`, ask for the stereo version of tracks that also have a
     /// Dolby Atmos mix. Otherwise Tidal sends the Atmos stream for those tracks.
-    pub async fn track_stream(&self, track_id: u64, quality: &str, stereo_only: bool) -> Result<TrackStream> {
+    ///
+    /// With `hires`, ask with the hi-res client's token (see `auth`): the
+    /// main login only gets 16-bit. If Tidal won't give that token or refuses
+    /// it, this falls back to the main login and says why in `notice`.
+    pub async fn track_stream(&self, track_id: u64, quality: &str, stereo_only: bool, hires: bool) -> Result<TrackStream> {
         let mut params =
             vec![("audioquality", quality.to_string()), ("playbackmode", "STREAM".into()), ("assetpresentation", "FULL".into())];
         if stereo_only {
             params.push(("immersiveaudio", "false".into()));
         }
-        self.get(&format!("tracks/{track_id}/playbackinfopostpaywall"), &params).await
+        let endpoint = format!("tracks/{track_id}/playbackinfopostpaywall");
+        if !hires {
+            return self.get(&endpoint, &params).await;
+        }
+        let err = match self.get_value_as(&endpoint, &params, true).await {
+            Ok(v) => return Ok(serde_json::from_value(v)?),
+            Err(e) if is_auth_problem(&e) => e,
+            Err(e) => return Err(e),
+        };
+        // A 401/403 can also be the track itself (region, not ready): only
+        // blame the hi-res token when the main login gets the stream.
+        let stream: TrackStream = self.get(&endpoint, &params).await?;
+        let reason = format!("{err:#}");
+        tracing::warn!("Max quality token not usable, downloading in 16-bit: {reason}");
+        let first = self.auth.hires_status().await.error.is_none();
+        self.auth.hires_refused(reason).await;
+        if first {
+            if let Some(n) = &self.notice {
+                n("⚠️ Tidal didn't allow 24-bit downloads with this login, so songs come in 16-bit. Use \"Sign in for Max quality\" in Settings to fix it.".into());
+            }
+        }
+        Ok(stream)
     }
     pub async fn video_stream(&self, video_id: u64, quality: &str) -> Result<VideoStream> {
         self.get(
@@ -314,6 +345,16 @@ impl TidalApi {
             &[("videoquality", quality.to_string()), ("playbackmode", "STREAM".into()), ("assetpresentation", "FULL".into())],
         )
         .await
+    }
+}
+
+/// Errors that mean the hi-res token itself is the problem (not the track).
+fn is_auth_problem(e: &anyhow::Error) -> bool {
+    match e.downcast_ref::<ApiError>() {
+        Some(ApiError::Status { status, .. }) => *status == 401 || *status == 403,
+        Some(_) => false,
+        // Getting the token failed (refused by Tidal, no refresh token).
+        None => format!("{e}").contains("Max quality token") || format!("{e}").contains("Not logged in"),
     }
 }
 

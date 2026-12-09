@@ -67,6 +67,20 @@ default = "{artist}/{title}"   # older tiddl short names work, as do {item.artis
 track_quality = "max"          # falls back to the best quality each track has
 ```
 
+### Max quality (24-bit)
+
+Tidal no longer sends 24-bit streams to the TV login that tiddl and Tidepool
+sign in with ([tiddl#379](https://github.com/oskvr37/tiddl/issues/379),
+[Tidarr#777](https://github.com/cstaelen/tidarr/issues/777)). With
+`track_quality = "max"` Tidepool asks with Tidal's Android client instead,
+using a token it gets from your existing login (the approach of
+[tiddl#427](https://github.com/oskvr37/tiddl/pull/427)). If Tidal refuses that,
+downloads continue in 16-bit, the console says so, and Settings shows
+**Sign in for Max quality**: sign in on the page it opens, then paste the
+address of the "Oops" page Tidal lands on. Dolby Atmos still uses the main
+login, since the Android client gets no Atmos: with `atmos_filter = "allow"`,
+songs that have an Atmos mix come in Atmos, the rest in 24-bit stereo.
+
 `{title}` includes the version (e.g. "Song (Live)"). Videos use
 `templates.video` when it is set.
 
@@ -98,6 +112,7 @@ SYNC_CRON_EXPRESSION=0 3 * * *
 | `URL_BASE` | | Serve under a sub-path, e.g. `/tidepool`, behind a reverse proxy |
 | `NO_BROWSER` | `false` | Don't open the browser at start (or `--no-browser`) |
 | `TIDDL_AUTH` | | Custom Tidal client id and secret (`id;secret`) |
+| `TIDEPOOL_HIRES_AUTH` | | Custom client for Max quality downloads (`id;secret`) |
 | `RUST_LOG` | `info` | Log detail (`debug` for more) |
 | `PHONE_PORT` | `8485` | Port of the phone sync share |
 | `PHONE_ALLOW_LAN` | `false` | Also let phones on your home network sync without Tailscale |

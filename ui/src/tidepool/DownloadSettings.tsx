@@ -24,6 +24,7 @@ import { useConfigProvider } from "src/provider/ConfigProvider";
 
 import { androidMusicFolders, isAndroidApp } from "./android";
 import { notificationsEnabled, setNotificationsEnabled } from "./Extras";
+import { HiresSignIn } from "./HiresSignIn";
 import { useInSection } from "./section";
 import { tide } from "./theme";
 import { getTomlValue, setTomlValue } from "./tomlEdit";
@@ -241,6 +242,7 @@ export function DownloadSettings({ part }: { part?: DownloadSettingsPart } = {})
                 { value: "max", label: "Max" },
               ]}
             />
+            {values.quality === "max" && <HiresSignIn />}
           </Row>
         )}
 
