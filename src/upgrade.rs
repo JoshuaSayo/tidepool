@@ -1,8 +1,11 @@
-//! "Upgrade old songs" (Android app): finds the songs on the phone that are in
-//! a lossy format (MP3, AAC, Ogg...), looks each one up on Tidal, and lists the
-//! matches for the user to check. The ones they keep are queued at the best
-//! quality; once a download is in, the old file is moved to the "Tidepool
-//! replaced" folder on its storage (see `device_songs::set_aside`).
+//! "Upgrade old songs": finds songs in a lossy format (MP3, AAC, Ogg...) and,
+//! when asked, 16-bit FLAC that Tidal has in 24-bit, looks each one up on
+//! Tidal, and lists the matches for the user to check. The ones they keep are
+//! queued at Max quality; once a download is in, the old file is moved to a
+//! "Tidepool replaced" folder (see `device_songs::set_aside_in`), never deleted.
+//!
+//! In the Android app the songs come from Android's media library; on a PC
+//! Tidepool reads the music library folder itself.
 //!
 //! Matching uses the old file's own tags (title, artist, album, ISRC, length),
 //! read with lofty, and falls back to Android's media library and the file
@@ -20,7 +23,8 @@ use anyhow::{bail, Result};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
-use crate::device_songs::{self, Song};
+use crate::config::TiddlConfig;
+use crate::device_songs::{self, Index, Song};
 use crate::download::song_match::{base_title, full_title, is_other_version, normalize, quality_rank};
 use crate::queue::{Item, Queue};
 use crate::tidal::models::{ArtistRef, Track};
@@ -91,6 +95,8 @@ struct Saved {
     /// Track id → old file, for queued upgrades.
     plans: HashMap<String, String>,
     error: Option<String>,
+    /// The last scan also looked at 16-bit FLAC.
+    include_cd: bool,
 }
 
 #[derive(Debug, Clone, Default, Serialize)]
@@ -104,6 +110,7 @@ struct Progress {
 pub struct Upgrade {
     file: PathBuf,
     api: TidalApi,
+    config: Arc<tokio::sync::RwLock<TiddlConfig>>,
     queue: Arc<Queue>,
     saved: Mutex<Saved>,
     running: Mutex<Option<Progress>>,
@@ -111,11 +118,12 @@ pub struct Upgrade {
 }
 
 impl Upgrade {
-    pub fn load(file: PathBuf, api: TidalApi, queue: Arc<Queue>) -> Arc<Self> {
+    pub fn load(file: PathBuf, api: TidalApi, queue: Arc<Queue>, config: Arc<tokio::sync::RwLock<TiddlConfig>>) -> Arc<Self> {
         let mut saved: Saved = std::fs::read(&file).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
         // Lists from older builds also held alarms and other short sounds.
         saved.candidates.retain(|c| looks_like_song(&c.old.path, c.old.duration));
-        let me = Arc::new(Self { file, api, queue, saved: Mutex::new(saved), running: Mutex::new(None), stop: AtomicBool::new(false) });
+        let me =
+            Arc::new(Self { file, api, config, queue, saved: Mutex::new(saved), running: Mutex::new(None), stop: AtomicBool::new(false) });
         let _ = CURRENT.set(me.clone());
         me
     }
@@ -134,7 +142,9 @@ impl Upgrade {
         let s = self.saved.lock().unwrap().clone();
         let running = self.running.lock().unwrap().clone();
         json!({
-            "available": device_songs::current().is_some(),
+            "available": device_songs::current().is_some() || !on_phone(),
+            "phone": on_phone(),
+            "includeCd": s.include_cd,
             "running": running.is_some(),
             "progress": running,
             "scannedAt": s.scanned_at,
@@ -146,8 +156,8 @@ impl Upgrade {
 
     /// Starts a scan in the background. `fresh` searches again for songs
     /// looked up before.
-    pub fn scan(self: &Arc<Self>, fresh: bool) -> Result<()> {
-        if device_songs::current().is_none() {
+    pub fn scan(self: &Arc<Self>, fresh: bool, include_cd: bool) -> Result<()> {
+        if on_phone() && device_songs::current().is_none() {
             bail!("Tidepool can't see the phone's songs yet. Open the app once more and try again.");
         }
         {
@@ -160,10 +170,11 @@ impl Upgrade {
         self.stop.store(false, Ordering::Relaxed);
         let me = self.clone();
         tokio::spawn(async move {
-            let error = me.run_scan(fresh).await.err().map(|e| format!("{e:#}"));
+            let error = me.run_scan(fresh, include_cd).await.err().map(|e| format!("{e:#}"));
             {
                 let mut s = me.saved.lock().unwrap();
                 s.error = error;
+                s.include_cd = include_cd;
                 s.scanned_at = chrono::Utc::now().timestamp();
             }
             me.save();
@@ -182,12 +193,29 @@ impl Upgrade {
         }
     }
 
-    async fn run_scan(&self, fresh: bool) -> Result<()> {
-        let Some(idx) = device_songs::current() else { bail!("No song list from the app") };
+    async fn run_scan(&self, fresh: bool, include_cd: bool) -> Result<()> {
+        let idx = match device_songs::current() {
+            Some(idx) => idx,
+            None if on_phone() => bail!("No song list from the app"),
+            None => {
+                let root = self.config.read().await.download.scan_path();
+                if !root.is_dir() {
+                    bail!("The music library folder {} doesn't exist", root.display());
+                }
+                let stop = &self.stop;
+                let progress = |n: usize| self.set_progress(|p| p.current = format!("{n} songs read"));
+                Arc::new(library_index(&root, stop, progress).await)
+            }
+        };
         let songs: Vec<Song> = idx
             .songs
             .iter()
-            .filter(|s| maybe_lossy(&s.path) && !in_replaced(&s.path) && s.music != Some(false) && looks_like_song(&s.path, s.duration))
+            .filter(|s| {
+                (maybe_lossy(&s.path) || include_cd && ext(&s.path) == "flac")
+                    && !in_replaced(&s.path)
+                    && s.music != Some(false)
+                    && looks_like_song(&s.path, s.duration)
+            })
             .cloned()
             .collect();
         let before: HashMap<String, Candidate> = {
@@ -218,14 +246,16 @@ impl Upgrade {
             let path = PathBuf::from(&song.path);
             let s2 = song.clone();
             let Some(old) = tokio::task::spawn_blocking(move || read_old(&path, &s2)).await.ok().flatten() else { continue };
-            if old.score >= 1000 {
-                continue; // lossless already (ALAC in .m4a)
+            // 16-bit FLAC only when asked, and only for 24-bit on Tidal (below).
+            let cd = old.score == 1000;
+            if old.score > 1000 || cd && !include_cd {
+                continue;
             }
             if !looks_like_song(&old.path, old.duration) {
                 continue; // the media library didn't know the length
             }
             let pseudo = old_as_track(&old);
-            if idx.find_all(&pseudo).iter().any(|c| c.path != old.path && is_lossless_name(&c.path) && Path::new(&c.path).exists()) {
+            if !cd && idx.find_all(&pseudo).iter().any(|c| c.path != old.path && is_lossless_name(&c.path) && Path::new(&c.path).exists()) {
                 have_better += 1;
                 continue;
             }
@@ -243,6 +273,11 @@ impl Upgrade {
                     None
                 }
             };
+            if cd && !found.as_ref().is_some_and(|(_, _, t)| quality_rank(t) >= 3) {
+                // Not in 24-bit on Tidal (or not found): nothing to gain.
+                tokio::time::sleep(SEARCH_GAP).await;
+                continue;
+            }
             out.push(match found {
                 Some((confidence, reason, t)) => {
                     Candidate { new: Some(new_song(&t)), old, confidence: confidence.into(), reason, status: "found".into(), moved: None }
@@ -347,6 +382,68 @@ pub fn finished(track_id: u64, status: &str, moved: Option<String>) {
     me.save();
 }
 
+/// Inside the Android app (songs come from Android's media library).
+fn on_phone() -> bool {
+    cfg!(target_os = "android") || std::env::var_os("TIDEPOOL_DEVICE_SONGS").is_some()
+}
+
+/// On a PC: every song in the library folder, read from the files' tags.
+async fn library_index(root: &Path, stop: &AtomicBool, progress: impl Fn(usize)) -> Index {
+    let mut files = Vec::new();
+    let mut dirs = vec![root.to_path_buf()];
+    while let Some(dir) = dirs.pop() {
+        let Ok(rd) = std::fs::read_dir(&dir) else { continue };
+        for e in rd.flatten() {
+            let p = e.path();
+            let name = e.file_name().to_string_lossy().into_owned();
+            if name.starts_with('.') || name == device_songs::REPLACED_DIR {
+                continue;
+            }
+            match e.file_type() {
+                Ok(t) if t.is_dir() => dirs.push(p),
+                Ok(t) if t.is_file() => {
+                    let path = p.to_string_lossy().into_owned();
+                    if maybe_lossy(&path) || is_lossless_name(&path) {
+                        files.push((p, e.metadata().map(|m| m.len()).unwrap_or(0)));
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+    let mut songs = Vec::with_capacity(files.len());
+    for chunk in files.chunks(50) {
+        if stop.load(Ordering::Relaxed) {
+            break;
+        }
+        let chunk = chunk.to_vec();
+        let read = tokio::task::spawn_blocking(move || chunk.iter().map(|(p, size)| song_from_file(p, *size)).collect::<Vec<_>>())
+            .await
+            .unwrap_or_default();
+        songs.extend(read);
+        progress(songs.len());
+    }
+    Index::new(songs)
+}
+
+/// Title, artist and length from a file's tags (the file name when untagged).
+fn song_from_file(path: &Path, size: u64) -> Song {
+    use lofty::config::ParseOptions;
+    use lofty::file::{AudioFile, TaggedFileExt};
+    use lofty::prelude::Accessor;
+    let f = lofty::probe::Probe::open(path).ok().and_then(|p| p.options(ParseOptions::new().read_cover_art(false)).read().ok());
+    let tag = f.as_ref().and_then(|f| f.primary_tag().or_else(|| f.first_tag()));
+    let stem = path.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
+    Song {
+        path: path.to_string_lossy().into_owned(),
+        title: tag.and_then(|t| t.title().map(|s| s.trim().to_string())).filter(|s| !s.is_empty()).unwrap_or(stem),
+        artist: tag.and_then(|t| t.artist().map(|s| s.trim().to_string())).unwrap_or_default(),
+        duration: f.as_ref().map(|f| f.properties().duration().as_secs()).unwrap_or(0),
+        size,
+        music: Some(true),
+    }
+}
+
 fn merge_keep(mut out: Vec<Candidate>, before: &HashMap<String, Candidate>) -> Vec<Candidate> {
     let seen: std::collections::HashSet<String> = out.iter().map(|c| c.old.path.clone()).collect();
     out.extend(before.values().filter(|c| !seen.contains(&c.old.path)).cloned());
@@ -367,7 +464,7 @@ fn is_lossless_name(path: &str) -> bool {
 }
 
 fn in_replaced(path: &str) -> bool {
-    path.contains(&format!("/{}/", device_songs::REPLACED_DIR))
+    path.replace('\\', "/").contains(&format!("/{}/", device_songs::REPLACED_DIR))
 }
 
 /// Not an alarm, ringtone, notification sound, recording, voice note or app
@@ -409,7 +506,7 @@ fn looks_like_song(path: &str, duration: u64) -> bool {
     ];
     const APPS: &[&str] = &["whatsapp", "telegram", "viber", "messenger", "signal", "discord", "snapchat", "instagram", "tiktok"];
     let lower = path.to_lowercase();
-    let folders: Vec<&str> = lower.split('/').collect();
+    let folders: Vec<&str> = lower.split(['/', '\\']).collect();
     let folders = &folders[..folders.len().saturating_sub(1)];
     !folders.iter().any(|f| FOLDERS.contains(f) || APPS.iter().any(|a| f.contains(a)))
 }
@@ -741,5 +838,36 @@ mod tests {
         assert!(!looks_like_song("/storage/emulated/0/Recordings/Call/call 1.m4a", 400));
         assert!(!looks_like_song("/storage/emulated/0/Telegram/Telegram Audio/a.mp3", 200));
         assert_eq!(base_or_title("Seven (feat. Latto)"), "Seven");
+    }
+
+    #[tokio::test]
+    async fn reads_a_pc_library() {
+        if std::process::Command::new("ffmpeg").arg("-version").output().is_err() {
+            eprintln!("ffmpeg not found, skipping");
+            return;
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let lib = dir.path().join("Music");
+        std::fs::create_dir_all(lib.join("Clairo")).unwrap();
+        std::fs::create_dir_all(lib.join(device_songs::REPLACED_DIR)).unwrap();
+        for (path, codec) in [
+            (lib.join("Clairo").join("Sofia.mp3"), "libmp3lame"),
+            (lib.join("Clairo").join("Bags.flac"), "flac"),
+            (lib.join(device_songs::REPLACED_DIR).join("Old.mp3"), "libmp3lame"),
+        ] {
+            let ok = std::process::Command::new("ffmpeg")
+                .args(["-hide_banner", "-loglevel", "error", "-y", "-f", "lavfi", "-i", "sine=frequency=440:duration=2"])
+                .args(["-c:a", codec, "-metadata", "artist=Clairo"])
+                .arg(&path)
+                .status()
+                .unwrap()
+                .success();
+            assert!(ok);
+        }
+        std::fs::write(lib.join("cover.jpg"), b"x").unwrap();
+        let idx = library_index(&lib, &AtomicBool::new(false), |_| {}).await;
+        let mut titles: Vec<_> = idx.songs.iter().map(|s| (s.title.clone(), s.artist.clone())).collect();
+        titles.sort();
+        assert_eq!(titles, vec![("Bags".to_string(), "Clairo".to_string()), ("Sofia".to_string(), "Clairo".to_string())]);
     }
 }

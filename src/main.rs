@@ -142,7 +142,7 @@ async fn run(args: Args, paths: paths::Paths) -> Result<()> {
     phone.start().await;
     let laptop = laptop::Laptop::load(paths.root.join("laptop.json"), http.clone(), config.clone(), queue.clone());
     laptop.start();
-    let upgrade = upgrade::Upgrade::load(paths.root.join("upgrade.json"), api.clone(), queue.clone());
+    let upgrade = upgrade::Upgrade::load(paths.root.join("upgrade.json"), api.clone(), queue.clone(), config.clone());
     update::clean_up();
     // Restart with the same options (the new version adds --no-browser).
     let restart_args: Vec<String> = std::env::args().skip(1).filter(|a| a != "--no-browser").collect();

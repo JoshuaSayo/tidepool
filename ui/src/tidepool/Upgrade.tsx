@@ -1,5 +1,5 @@
-// "Upgrade old songs" (Android app): finds the phone's MP3s and other lossy
-// songs on Tidal and lists the matches side by side, old and new, to check
+// "Upgrade old songs" (Android app and PC): finds MP3s and other lossy songs
+// (and, when asked, 16-bit FLAC that Tidal has in 24-bit) on Tidal and lists the matches side by side, old and new, to check
 // before downloading the best quality. The old files are moved to the
 // "Tidepool replaced" folder, never deleted.
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -16,6 +16,7 @@ import {
   DialogActions,
   DialogContent,
   DialogTitle,
+  FormControlLabel,
   IconButton,
   LinearProgress,
   Paper,
@@ -28,6 +29,7 @@ import {
 import { TIDARR_API_URL } from "src/contants";
 import { handleForbidden, withAuthHeader } from "src/helpers/auth-utils";
 
+import { isAndroidApp } from "./android";
 import { when } from "./Phone";
 import { useInSection } from "./section";
 import { tide } from "./theme";
@@ -66,6 +68,9 @@ type Candidate = {
 
 type UpgradeStatus = {
   available: boolean;
+  /** Android app (the phone's songs), else the PC's music library. */
+  phone?: boolean;
+  includeCd?: boolean;
   running: boolean;
   progress: { done: number; total: number; current: string } | null;
   scannedAt: number;
@@ -162,8 +167,11 @@ export function UpgradeOldSongs() {
   const [open, setOpen] = useState(false);
   const { status, setStatus, refresh } = useUpgradeStatus(open);
   const [error, setError] = useState<string>();
+  const [includeCd, setIncludeCd] = useState<boolean>();
 
   if (!status) return null;
+  const onPhone = status.phone ?? true;
+  const cd = includeCd ?? status.includeCd ?? !onPhone;
   const c = status.candidates;
   const count = (f: (x: Candidate) => boolean) => c.filter(f).length;
   const sure = count((x) => x.status === "found" && (x.confidence === "exact" || x.confidence === "sure"));
@@ -175,7 +183,7 @@ export function UpgradeOldSongs() {
 
   const scan = async (fresh = false) => {
     setError(undefined);
-    const r = await post<UpgradeStatus>("/tidepool/upgrade/scan", { fresh });
+    const r = await post<UpgradeStatus>("/tidepool/upgrade/scan", { fresh, includeCd: cd });
     if (r.data) setStatus(r.data);
     else setError(r.error);
   };
@@ -189,9 +197,12 @@ export function UpgradeOldSongs() {
         </Stack>
       )}
       <Typography variant="body2" sx={{ color: "text.secondary", mt: inSection ? 0 : 0.5, mb: 1.5 }}>
-        Finds the songs on this phone that are MP3s or another lower quality, looks each one up on Tidal, and shows you the matches
-        side by side to check. The ones you keep download in the best quality, and the old files move to a "Tidepool replaced" folder,
-        so nothing is lost. Alarms, ringtones, notification sounds, recordings and anything shorter than a minute are left out.
+        {onPhone
+          ? "Finds the songs on this phone that are MP3s or another lower quality"
+          : "Finds the songs in your music library that are MP3s or another lower quality"}
+        , looks each one up on Tidal, and shows you the matches side by side to check. The ones you keep download in Max quality, and the
+        old files move to a "Tidepool replaced" folder{onPhone ? "" : " next to your library"}, so nothing is lost.
+        {onPhone && " Alarms, ringtones, notification sounds, recordings and anything shorter than a minute are left out."}
       </Typography>
 
       {(error || status.error) && (
@@ -203,7 +214,11 @@ export function UpgradeOldSongs() {
       {status.running ? (
         <Box>
           <Typography variant="body2" sx={{ mb: 0.5 }}>
-            {p && p.total > 0 ? `Looking up ${(p.done + 1).toLocaleString()} of ${p.total.toLocaleString()}` : "Reading the phone's songs…"}
+            {p && p.total > 0
+              ? `Looking up ${(p.done + 1).toLocaleString()} of ${p.total.toLocaleString()}`
+              : onPhone
+                ? "Reading the phone's songs…"
+                : "Reading your music library…"}
           </Typography>
           <LinearProgress variant={p && p.total > 0 ? "determinate" : "indeterminate"} value={p && p.total ? (100 * p.done) / p.total : 0} />
           <Stack direction="row" sx={{ alignItems: "center", mt: 0.75, gap: 1 }}>
@@ -227,6 +242,11 @@ export function UpgradeOldSongs() {
               {replaced > 0 && <Chip size="small" label={`${replaced} upgraded`} color="success" variant="outlined" />}
             </Stack>
           )}
+          <FormControlLabel
+            sx={{ mb: 1 }}
+            control={<Checkbox size="small" checked={cd} onChange={(e) => setIncludeCd(e.target.checked)} />}
+            label={<Typography variant="body2">Also 16-bit FLAC that Tidal has in 24-bit</Typography>}
+          />
           <Stack direction="row" sx={{ gap: 1, flexWrap: "wrap", alignItems: "center" }}>
             {status.scannedAt > 0 && c.length > 0 && (
               <Button variant="contained" onClick={() => setOpen(true)} data-testid="btn-upgrade-review">
@@ -400,6 +420,7 @@ function Row({
   onPick: (on: boolean) => void;
   preview: ReturnType<typeof usePreview>;
 }) {
+  const onPhone = isAndroidApp();
   const n = c.new;
   const titleDiffers = !!n && norm(n.title) !== norm(c.old.title);
   const lengthDiffers = !!n && !!c.old.duration && Math.abs(n.duration - c.old.duration) > 2;
@@ -445,7 +466,7 @@ function Row({
       </Stack>
       <Box sx={{ display: "grid", gridTemplateColumns: { xs: "1fr", sm: "1fr 1fr" }, gap: 1 }}>
         <Side
-          label="On your phone"
+          label={onPhone ? "On your phone" : "In your library"}
           title={c.old.title}
           artist={c.old.artist || "Unknown artist"}
           album={c.old.album}

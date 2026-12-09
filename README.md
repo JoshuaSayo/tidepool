@@ -86,6 +86,15 @@ At Max quality Tidepool also pauses between songs (`max_pacing`, default
 suspended accounts that pull hi-res streams back to back. Set it to `"short"`,
 `"long"` or `"off"` in Settings.
 
+### Upgrade old songs
+
+Settings → **Upgrade old songs** finds MP3s and other lossy songs in your music
+library (with the box ticked, also 16-bit FLAC that Tidal has in 24-bit),
+looks each one up on Tidal and shows the matches side by side to check. The
+ones you keep download in Max quality; the old files move to a
+`Tidepool replaced` folder next to the library, never deleted. In the Android
+app it looks at the phone's songs instead.
+
 ### Updates
 
 Tidepool checks its GitHub releases a minute after starting and every 6 hours.

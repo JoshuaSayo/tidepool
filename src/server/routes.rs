@@ -476,7 +476,8 @@ pub async fn upgrade_status(State(st): State<Arc<AppState>>) -> Json<Value> {
 pub async fn upgrade_scan(State(st): State<Arc<AppState>>, raw: Bytes) -> ApiResult {
     let map = if raw.is_empty() { Default::default() } else { body(&raw, &[])? };
     let fresh = map.get("fresh").and_then(Value::as_bool).unwrap_or(false);
-    st.upgrade.scan(fresh).map_err(|e| bad_request(format!("{e:#}")))?;
+    let include_cd = map.get("includeCd").and_then(Value::as_bool).unwrap_or(false);
+    st.upgrade.scan(fresh, include_cd).map_err(|e| bad_request(format!("{e:#}")))?;
     Ok(Json(st.upgrade.status()).into_response())
 }
 

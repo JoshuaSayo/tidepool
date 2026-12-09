@@ -45,7 +45,7 @@ export function HiresSignIn() {
   const [busy, setBusy] = useState(false);
 
   const load = useCallback(async () => {
-    const r = await call<Status>("GET", "/api/tidepool/hires");
+    const r = await call<Status>("GET", "/tidepool/hires");
     if (r.ok && r.data) setStatus(r.data);
   }, []);
 
@@ -55,7 +55,7 @@ export function HiresSignIn() {
 
   const start = async () => {
     setError(undefined);
-    const r = await call<{ url: string }>("POST", "/api/tidepool/hires/login");
+    const r = await call<{ url: string }>("POST", "/tidepool/hires/login");
     if (!r.ok || !r.data) return setError(r.error ?? "Could not start the sign-in");
     window.open(r.data.url, "_blank", "noopener");
     setOpen(true);
@@ -64,7 +64,7 @@ export function HiresSignIn() {
   const finish = async () => {
     setBusy(true);
     setError(undefined);
-    const r = await call<Status>("POST", "/api/tidepool/hires/login", { redirect });
+    const r = await call<Status>("POST", "/tidepool/hires/login", { redirect });
     setBusy(false);
     if (!r.ok || !r.data) return setError(r.error ?? "Sign-in failed");
     setStatus(r.data);
@@ -73,7 +73,7 @@ export function HiresSignIn() {
   };
 
   const forget = async () => {
-    const r = await call<Status>("DELETE", "/api/tidepool/hires");
+    const r = await call<Status>("DELETE", "/tidepool/hires");
     if (r.ok && r.data) setStatus(r.data);
   };
 

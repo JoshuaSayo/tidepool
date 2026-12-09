@@ -13,6 +13,7 @@ import { useConfigProvider } from "src/provider/ConfigProvider";
 import { useHistoryProvider } from "src/provider/HistoryProvider";
 import { isAndroidApp } from "src/tidepool/android";
 import { DownloadSettings } from "src/tidepool/DownloadSettings";
+import { UpgradeOldSongs } from "src/tidepool/Upgrade";
 import { Updates } from "src/tidepool/Updates";
 
 import { ModuleTitle } from "../TidalModule/Title";
@@ -43,6 +44,7 @@ export default function TidalPanel() {
     <>
       {!isAndroidApp() && <Updates />}
       <DownloadSettings />
+      {!isAndroidApp() && <UpgradeOldSongs />}
       <ModuleTitle title="Tiddl configuration" />
       {tokenMissing && (
         <Box
