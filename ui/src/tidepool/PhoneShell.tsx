@@ -15,6 +15,7 @@ import {
   PhoneAndroid,
   QueueMusic,
   Settings,
+  SystemUpdateAlt,
 } from "@mui/icons-material";
 import {
   alpha,
@@ -37,6 +38,7 @@ import { androidMusicFolders, androidPhoneSettings, isAndroidApp } from "./andro
 import { LaptopSync, PhoneRules } from "./AndroidSettings";
 import { DownloadSettings } from "./DownloadSettings";
 import { InSection } from "./section";
+import { Updates, useAndroidAutoUpdate } from "./Updates";
 import { tide } from "./theme";
 import { UpgradeOldSongs } from "./Upgrade";
 
@@ -51,6 +53,7 @@ export function PhoneNav() {
 }
 
 function PhoneNavBar() {
+  useAndroidAutoUpdate();
   const location = useLocation();
   const navigate = useNavigate();
   const { processingList } = useProcessingProvider();
@@ -160,6 +163,13 @@ const SECTIONS: Section[] = [
     icon: <DriveFileRenameOutline />,
     hint: "How files are named, skipping, songs at the same time",
     body: () => <DownloadSettings part="files" />,
+  },
+  {
+    key: "updates",
+    title: "Updates",
+    icon: <SystemUpdateAlt />,
+    hint: "Tidepool version, install new versions",
+    body: () => <Updates />,
   },
   {
     key: "account",

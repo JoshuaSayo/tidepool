@@ -1,6 +1,6 @@
 [package]
 name = "tidepool"
-version = "0.1.0"
+version = "0.2.0"
 edition = "2021"
 description = "Lightweight, Docker-free Tidal downloader with a web UI. A native Rust port of Tidarr and tiddl."
 license = "MIT"
@@ -44,6 +44,7 @@ webpki-root-certs = "1"
 
 [dev-dependencies]
 tempfile = "3"
+tokio = { version = "1", features = ["full", "test-util"] }
 
 [profile.release]
 opt-level = "z"

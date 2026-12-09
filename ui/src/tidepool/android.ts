@@ -13,6 +13,10 @@ type Bridge = {
   phoneSettings?(): string;
   /** Turns one phone rule on or off; returns JSON `PhoneSettings`. */
   setPhoneSetting?(key: PhoneSettingKey, on: boolean): string;
+  /** Downloads a release APK and opens Android's installer. */
+  installUpdate?(url: string, sha256: string): void;
+  /** JSON `AndroidUpdateState`. */
+  updateState?(): string;
 };
 
 function bridge(): Bridge | undefined {
@@ -83,4 +87,27 @@ export function androidPhoneSettings(): PhoneSettings | undefined {
 
 export function setAndroidPhoneSetting(key: PhoneSettingKey, on: boolean): PhoneSettings | undefined {
   return parse<PhoneSettings>(bridge()?.setPhoneSetting?.(key, on));
+}
+
+export type AndroidUpdateState = {
+  state: "" | "downloading" | "installing" | "permission" | "failed";
+  error: string;
+};
+
+/** True when this app can install updates itself (newer app builds). */
+export function androidCanUpdate(): boolean {
+  return !!bridge()?.installUpdate;
+}
+
+export function androidInstallUpdate(url: string, sha256?: string | null) {
+  bridge()?.installUpdate?.(url, sha256 ?? "");
+}
+
+export function androidUpdateState(): AndroidUpdateState | undefined {
+  try {
+    const raw = bridge()?.updateState?.();
+    return raw ? (JSON.parse(raw) as AndroidUpdateState) : undefined;
+  } catch {
+    return undefined;
+  }
 }

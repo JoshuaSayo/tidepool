@@ -24,6 +24,7 @@ import { useConfigProvider } from "src/provider/ConfigProvider";
 
 import { androidMusicFolders, isAndroidApp } from "./android";
 import { notificationsEnabled, setNotificationsEnabled } from "./Extras";
+import { HiresSignIn } from "./HiresSignIn";
 import { useInSection } from "./section";
 import { tide } from "./theme";
 import { getTomlValue, setTomlValue } from "./tomlEdit";
@@ -40,6 +41,7 @@ const FIELDS = {
   playlistTemplate: { section: "templates", key: "playlist", fallback: "" },
   videos: { section: "download", key: "videos_filter", fallback: "none" },
   atmos: { section: "download", key: "atmos_filter", fallback: "none" },
+  pacing: { section: "download", key: "max_pacing", fallback: "normal" },
   lyrics: { section: "metadata", key: "lyrics", fallback: true },
   lrc: { section: "download", key: "write_lrc_file", fallback: false },
   cover: { section: "metadata", key: "cover", fallback: true },
@@ -54,7 +56,7 @@ type Values = Record<Name, string | number | boolean>;
 /** The Android app splits the form over two Settings sections. */
 export type DownloadSettingsPart = "main" | "files";
 const PARTS: Record<DownloadSettingsPart, Name[]> = {
-  main: ["quality", "videos", "atmos", "lyrics", "lrc", "cover", "path"],
+  main: ["quality", "pacing", "videos", "atmos", "lyrics", "lrc", "cover", "path"],
   files: ["template", "playlistTemplate", "skip", "threads"],
 };
 
@@ -239,6 +241,25 @@ export function DownloadSettings({ part }: { part?: DownloadSettingsPart } = {})
                 { value: "normal", label: "Normal" },
                 { value: "high", label: "High" },
                 { value: "max", label: "Max" },
+              ]}
+            />
+            {values.quality === "max" && <HiresSignIn />}
+          </Row>
+        )}
+
+        {show("pacing") && values.quality === "max" && (
+          <Row
+            title="Pause between songs"
+            hint="Max quality only. Waits a few seconds between songs, and takes a break now and then, so Tidal doesn't see a bulk downloader and suspend the account. Longer is safer but slower."
+          >
+            <Choice
+              value={String(values.pacing)}
+              onChange={(v) => set("pacing", v)}
+              options={[
+                { value: "off", label: "Off" },
+                { value: "short", label: "Short (2-5 s)" },
+                { value: "normal", label: "Normal (3-8 s, 1 min break every 30)" },
+                { value: "long", label: "Long (8-15 s, 2 min break every 20)" },
               ]}
             />
           </Row>

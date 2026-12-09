@@ -405,6 +405,67 @@ pub async fn laptop_sync(State(st): State<Arc<AppState>>, raw: Bytes) -> ApiResu
     Ok(Json(st.laptop.status()).into_response())
 }
 
+// ---- Updates (Tidepool) ----
+
+pub async fn update_status(State(st): State<Arc<AppState>>) -> Json<Value> {
+    Json(st.updater.status())
+}
+
+/// `{ "auto": bool }`
+pub async fn update_settings(State(st): State<Arc<AppState>>, raw: Bytes) -> ApiResult {
+    let map = body(&raw, &["auto"])?;
+    st.updater.set_auto(map.get("auto").and_then(Value::as_bool).unwrap_or(true));
+    Ok(Json(st.updater.status()).into_response())
+}
+
+pub async fn update_check(State(st): State<Arc<AppState>>) -> Json<Value> {
+    let _ = st.updater.check().await;
+    Json(st.updater.status())
+}
+
+/// Install now (PC): downloads, then restarts without waiting for downloads.
+pub async fn update_install(State(st): State<Arc<AppState>>) -> ApiResult {
+    let updater = st.updater.clone();
+    if !updater.status()["available"].as_bool().unwrap_or(false) {
+        let _ = updater.check().await;
+    }
+    tokio::spawn(async move {
+        if let Err(e) = updater.install(true).await {
+            tracing::warn!("Update failed: {e:#}");
+        }
+    });
+    Ok(Json(st.updater.status()).into_response())
+}
+
+// ---- Max quality sign-in (Tidepool) ----
+
+async fn hires_json(st: &AppState) -> Value {
+    json!(st.auth.hires_status().await)
+}
+
+/// `{ state, error? }`: see `auth::HiresStatus`.
+pub async fn hires_status(State(st): State<Arc<AppState>>) -> Json<Value> {
+    Json(hires_json(&st).await)
+}
+
+/// No body: start a sign-in, `{ url }` to open. `{ "redirect": "<url>" }`:
+/// finish it with the address Tidal opened after signing in.
+pub async fn hires_login(State(st): State<Arc<AppState>>, raw: Bytes) -> ApiResult {
+    let map = if raw.is_empty() { Default::default() } else { body(&raw, &[])? };
+    match map.get("redirect").and_then(Value::as_str) {
+        None => Ok(Json(json!({ "url": st.auth.start_hires_login() })).into_response()),
+        Some(redirect) => match st.auth.finish_hires_login(redirect).await {
+            Ok(()) => Ok(Json(hires_json(&st).await).into_response()),
+            Err(e) => Err(bad_request(format!("{e:#}"))),
+        },
+    }
+}
+
+pub async fn hires_forget(State(st): State<Arc<AppState>>) -> ApiResult {
+    st.auth.forget_hires_login().await.map_err(|e| server_error("remove the Max quality sign-in", e))?;
+    Ok(Json(hires_json(&st).await).into_response())
+}
+
 // ---- Upgrade old songs (Tidepool, Android) ----
 
 pub async fn upgrade_status(State(st): State<Arc<AppState>>) -> Json<Value> {

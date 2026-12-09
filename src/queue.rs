@@ -242,6 +242,11 @@ impl Queue {
         self.state.lock().await.items.iter().find(|i| i.id == id).cloned()
     }
 
+    /// True while something is downloading or being post-processed.
+    pub async fn is_busy(&self) -> bool {
+        self.state.lock().await.items.iter().any(|i| matches!(i.status.as_str(), "download" | "processing"))
+    }
+
     pub async fn status(&self) -> serde_json::Value {
         let st = self.state.lock().await;
         serde_json::json!({ "isPaused": st.paused, "hold": st.hold, "batchCount": 0, "batchResumeAt": serde_json::Value::Null })

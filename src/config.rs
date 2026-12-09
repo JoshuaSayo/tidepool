@@ -87,6 +87,9 @@ pub struct DownloadConfig {
     pub write_lrc_file: bool,
     pub match_existing_path_case: bool,
     pub atmos_filter: String,
+    /// Tidepool-only: pauses between Max quality songs, to look less like a
+    /// bulk downloader to Tidal. "off", "short", "normal" or "long".
+    pub max_pacing: String,
 }
 
 impl Default for DownloadConfig {
@@ -106,6 +109,7 @@ impl Default for DownloadConfig {
             write_lrc_file: false,
             match_existing_path_case: false,
             atmos_filter: "none".into(),
+            max_pacing: "normal".into(),
         }
     }
 }
@@ -290,6 +294,9 @@ write_lrc_file = false
 match_existing_path_case = false
 # "none" stereo only, "only" Dolby Atmos only, "allow" both
 atmos_filter = "none"
+# Pauses between songs at max quality, so Tidal sees a person, not a bulk downloader:
+# "off", "short" (2-5 s), "normal" (3-8 s, 1 min every 30 songs), "long" (8-15 s, 2 min every 20 songs)
+max_pacing = "normal"
 
 [metadata]
 enable = true
