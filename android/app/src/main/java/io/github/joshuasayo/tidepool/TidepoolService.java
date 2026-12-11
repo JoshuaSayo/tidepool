@@ -74,6 +74,7 @@ public class TidepoolService extends Service {
     static final String ACTION_RESUME = "io.github.joshuasayo.tidepool.RESUME";
     static final String ACTION_CANCEL = "io.github.joshuasayo.tidepool.CANCEL";
     static final String EXTRA_ID = "id";
+    static final String ACTION_PICK_SD = "io.github.joshuasayo.tidepool.PICK_SD";
     static final String PREFS = "tidepool";
     static final String PREF_LIBRARY = "library";
 
@@ -113,6 +114,11 @@ public class TidepoolService extends Service {
     private long songsRefreshed;
     private long songsDue;
     private boolean laptopWasRunning;
+    /** Hand-offs being copied to the SD card now. */
+    private final java.util.Set<String> handoffsRunning = java.util.Collections.synchronizedSet(new java.util.HashSet<>());
+    /** Items already retried after SD card access was given. */
+    private final java.util.Set<String> retriedAfterGrant = new java.util.HashSet<>();
+    private static volatile boolean sdGranted;
 
     static boolean isRunning() {
         return running;
@@ -130,6 +136,19 @@ public class TidepoolService extends Service {
     private static synchronized void remember(String line) {
         recent.addLast(line);
         while (recent.size() > MAX_LOG_LINES) recent.removeFirst();
+    }
+
+    /** The library folder from Tidepool's settings, or "" before the engine answered. */
+    static String currentLibrary() {
+        TidepoolService s = instance;
+        return s == null ? "" : s.library;
+    }
+
+    /** SD card access was just given: retry moves that failed for lack of it. */
+    static void sdAccessGranted() {
+        sdGranted = true;
+        TidepoolService s = instance;
+        if (s != null) s.kick();
     }
 
     /** A phone rule changed in the app: apply it now. */
@@ -589,6 +608,14 @@ public class TidepoolService extends Service {
 
         for (JSONObject it : done) notifyDone(it);
 
+        // Downloads the engine may not write to the SD card itself.
+        String handoffs = get("/api/tidepool/handoff", 3000);
+        if (handoffs != null) {
+            JSONArray list = new JSONArray(handoffs);
+            for (int i = 0; i < list.length(); i++) startHandoff(list.getJSONObject(i));
+        }
+        if (sdGranted) retryAfterGrant(queue);
+
         // Old copies the engine moved to "Tidepool replaced": Android's media
         // library forgets the old path (and ignores the new one, .nomedia).
         List<String> replaced = DeviceSongs.takeReplaced(this);
@@ -600,6 +627,72 @@ public class TidepoolService extends Service {
             scanLibrary();
             songsDue = System.currentTimeMillis() + 20_000; // after Android has indexed them
         }
+    }
+
+    private void startHandoff(JSONObject h) {
+        final String id = h.optString("id");
+        final File dir = new File(h.optString("dir"));
+        final File lib = new File(h.optString("library"));
+        if (id.isEmpty() || !handoffsRunning.add(id)) return;
+        remember("Copying " + id + " to " + lib + " with SD card access");
+        new Thread(() -> {
+            JSONObject result;
+            try {
+                result = SdAccess.copyAll(this, dir, lib);
+            } catch (Exception e) {
+                Log.w(TAG, "hand-off failed", e);
+                result = new JSONObject();
+                try {
+                    result.put("error", String.valueOf(e.getMessage()));
+                } catch (Exception ignored) {
+                    // cannot happen
+                }
+            }
+            if ("no_access".equals(result.optString("error"))) notifySdAccess();
+            send("POST", "/api/tidepool/handoff/" + Uri.encode(id), result.toString());
+            handoffsRunning.remove(id);
+            kick();
+        }, "tidepool-sd-copy").start();
+    }
+
+    /** One failed move at a time (the engine post-processes one item at once). */
+    private void retryAfterGrant(JSONArray queue) throws Exception {
+        boolean busy = false;
+        String next = null;
+        for (int i = 0; queue != null && i < queue.length(); i++) {
+            JSONObject it = queue.getJSONObject(i);
+            String st = it.optString("status");
+            if ("processing".equals(st)) busy = true;
+            if (next == null && "error".equals(st) && "post_processing".equals(it.optString("errorStage"))
+                    && !retriedAfterGrant.contains(it.optString("id"))) {
+                next = it.optString("id");
+            }
+        }
+        if (busy) return;
+        if (next == null) {
+            sdGranted = false;
+            retriedAfterGrant.clear();
+            return;
+        }
+        retriedAfterGrant.add(next);
+        remember("Retrying post processing of " + next + " now that SD card access was given");
+        send("POST", "/api/retry-post-processing", new JSONObject().put("id", next).toString());
+    }
+
+    private void notifySdAccess() {
+        Intent i = new Intent(this, MainActivity.class)
+                .setAction(ACTION_PICK_SD)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_SINGLE_TOP);
+        Notification n = new Notification.Builder(this, CHANNEL_DOWNLOADS)
+                .setSmallIcon(R.drawable.ic_stat_tidepool)
+                .setContentTitle("Allow Tidepool to save to the SD card")
+                .setStyle(new Notification.BigTextStyle().bigText(
+                        "Android asks you once. Tap, then choose \"Use this folder\" and Allow. Finished downloads then move to the SD card by themselves."))
+                .setContentText("Tap to allow, once")
+                .setContentIntent(PendingIntent.getActivity(this, 5, i, PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT))
+                .setAutoCancel(true)
+                .build();
+        getSystemService(NotificationManager.class).notify(5, n);
     }
 
     /** POST/DELETE for the notification buttons. */

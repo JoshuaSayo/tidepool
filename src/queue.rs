@@ -126,7 +126,34 @@ pub struct Queue {
     history: Arc<crate::history::History>,
     pub list_tx: broadcast::Sender<String>,
     pub output_tx: broadcast::Sender<OutputEvent>,
+    /// Finished downloads the engine may not write itself (Android SD cards),
+    /// waiting for the Android app to copy them with Android's folder access.
+    handoffs: std::sync::Mutex<HashMap<String, Handoff>>,
     me: Weak<Queue>,
+}
+
+struct Handoff {
+    dir: PathBuf,
+    library: PathBuf,
+    taken: bool,
+    tx: Option<tokio::sync::oneshot::Sender<HandoffResult>>,
+}
+
+/// The Android app's answer to a hand-off.
+#[derive(Debug, Default, Deserialize)]
+#[serde(default)]
+pub struct HandoffResult {
+    pub moved: usize,
+    pub failed: Vec<HandoffFailure>,
+    /// "no_access" when no SD card folder access was given, else a message.
+    pub error: Option<String>,
+}
+
+#[derive(Debug, Default, Deserialize)]
+#[serde(default)]
+pub struct HandoffFailure {
+    pub file: String,
+    pub error: String,
 }
 
 struct ItemReporter {
@@ -169,6 +196,7 @@ impl Queue {
             history,
             list_tx,
             output_tx,
+            handoffs: Default::default(),
             me: me.clone(),
         })
     }
@@ -830,35 +858,141 @@ impl Queue {
             move_merge(&src, &dst)
         })
         .await;
-        match moved {
-            Ok(Ok(n)) => {
-                self.add_log(&id, format!("✅ Moved {n} file(s) to the library"), false).await;
-                let _ = tokio::fs::remove_dir_all(&dir).await;
-                crate::scripts::run_post_script(&self.paths.root, &library, &folders, &script_item, logger).await;
-                self.add_log(&id, "---------------------".into(), false).await;
-                self.add_log(&id, "✅ Post processing complete.".into(), false).await;
-                self.update(&id, |it| {
-                    it.status = if was_error { "error".into() } else { "finished".into() };
-                    it.error = was_error;
-                    it.loading = false;
-                })
-                .await;
+        let report = match moved {
+            Ok(r) => r,
+            Err(e) => {
+                tracing::error!("post-processing task: {e}");
+                MoveReport { moved: 0, failed: vec![(PathBuf::new(), std::io::Error::other(e.to_string()))] }
             }
-            Ok(Err(e)) => {
-                self.add_log(&id, format!("❌ Error moving files: {e:#}"), false).await;
-                self.add_log(&id, format!("ℹ️ Keeping downloaded files in {} — use Retry once fixed.", dir.display()), false).await;
-                self.update(&id, |it| {
-                    it.status = "error".into();
-                    it.error = true;
-                    if !was_error {
-                        it.error_stage = Some("post_processing".into());
+        };
+        let mut moved = report.moved;
+        let mut failed: Vec<(String, String)> =
+            report.failed.iter().map(|(p, e)| (p.to_string_lossy().replace('\\', "/"), e.to_string())).collect();
+
+        // Android lets apps write to SD cards only through its folder access,
+        // which only the Android app (not this engine) can use.
+        if !failed.is_empty() && report.denied() && cfg!(target_os = "android") {
+            self.add_log(
+                &id,
+                format!(
+                    "🔄 Android won't let Tidepool write {} file(s) there directly. Copying them with Android's SD card access…",
+                    failed.len()
+                ),
+                false,
+            )
+            .await;
+            match self.handoff(&id, &dir, &library).await {
+                Some(r) => {
+                    moved += r.moved;
+                    match r.error.as_deref() {
+                        Some("no_access") => {
+                            self.add_log(&id, "❌ Tidepool may not write to this SD card yet.".into(), false).await;
+                            self.add_log(
+                                &id,
+                                "ℹ️ Open Settings › On this phone › SD card access, tap Allow and pick the SD card, then tap Retry post processing.".into(),
+                                false,
+                            )
+                            .await;
+                        }
+                        Some(e) => self.add_log(&id, format!("❌ Copying to the SD card failed: {e}"), false).await,
+                        None => {}
                     }
-                })
-                .await;
+                    failed = r.failed.into_iter().map(|f| (f.file, f.error)).collect();
+                    if failed.is_empty() && r.error.is_some() {
+                        failed = list_files(&dir).iter().map(|p| (p.to_string_lossy().into_owned(), "not copied".into())).collect();
+                    }
+                }
+                None => {
+                    self.add_log(&id, "❌ The Tidepool app did not answer. Open it, then tap Retry post processing.".into(), false).await
+                }
             }
-            Err(e) => tracing::error!("post-processing task: {e}"),
+        }
+
+        if failed.is_empty() {
+            self.add_log(&id, format!("✅ Moved {moved} file(s) to the library"), false).await;
+            let _ = tokio::fs::remove_dir_all(&dir).await;
+            crate::scripts::run_post_script(&self.paths.root, &library, &folders, &script_item, logger).await;
+            self.add_log(&id, "---------------------".into(), false).await;
+            self.add_log(&id, "✅ Post processing complete.".into(), false).await;
+            self.update(&id, |it| {
+                it.status = if was_error { "error".into() } else { "finished".into() };
+                it.error = was_error;
+                it.loading = false;
+            })
+            .await;
+        } else {
+            let d = dir.clone();
+            let _ = tokio::task::spawn_blocking(move || remove_empty_dirs(&d)).await;
+            if moved > 0 {
+                self.add_log(&id, format!("✅ Moved {moved} file(s) to the library"), false).await;
+            }
+            self.add_log(&id, format!("❌ Error moving files: {} file(s) could not be moved", failed.len()), false).await;
+            for (file, e) in failed.iter().take(5) {
+                self.add_log(&id, format!("↳ {file}: {e}"), false).await;
+            }
+            if failed.len() > 5 {
+                self.add_log(&id, format!("↳ … and {} more", failed.len() - 5), false).await;
+            }
+            self.add_log(&id, format!("ℹ️ Keeping them in {} — use Retry post processing once fixed.", dir.display()), false).await;
+            self.update(&id, |it| {
+                it.status = "error".into();
+                it.error = true;
+                it.loading = false;
+                if !was_error {
+                    it.error_stage = Some("post_processing".into());
+                }
+            })
+            .await;
         }
         self.after_done(&id).await;
+    }
+
+    /// Hand-offs waiting for the Android app: `[{ id, dir, library }]`.
+    /// Listing them marks them taken.
+    pub fn handoffs(&self) -> Vec<serde_json::Value> {
+        let mut map = self.handoffs.lock().unwrap();
+        map.iter_mut()
+            .filter(|(_, h)| h.tx.is_some())
+            .map(|(id, h)| {
+                h.taken = true;
+                serde_json::json!({ "id": id, "dir": h.dir, "library": h.library })
+            })
+            .collect()
+    }
+
+    /// The Android app finished copying a hand-off.
+    pub fn finish_handoff(&self, id: &str, result: HandoffResult) -> bool {
+        let tx = self.handoffs.lock().unwrap().get_mut(id).and_then(|h| h.tx.take());
+        match tx {
+            Some(tx) => tx.send(result).is_ok(),
+            None => false,
+        }
+    }
+
+    /// Ask the Android app to copy what is left in `dir` into `library`, and
+    /// wait for its answer. None when the app never picked it up.
+    async fn handoff(&self, id: &str, dir: &Path, library: &Path) -> Option<HandoffResult> {
+        let (tx, mut rx) = tokio::sync::oneshot::channel();
+        self.handoffs
+            .lock()
+            .unwrap()
+            .insert(id.to_string(), Handoff { dir: dir.to_path_buf(), library: library.to_path_buf(), taken: false, tx: Some(tx) });
+        let mut waited = Duration::ZERO;
+        let result = loop {
+            match tokio::time::timeout(Duration::from_secs(15), &mut rx).await {
+                Ok(r) => break r.ok(),
+                Err(_) => {
+                    waited += Duration::from_secs(15);
+                    let taken = self.handoffs.lock().unwrap().get(id).is_some_and(|h| h.taken);
+                    // The app looks every few seconds; copying itself may take a while.
+                    if (!taken && waited >= Duration::from_secs(60)) || waited >= Duration::from_secs(3 * 3600) {
+                        break None;
+                    }
+                }
+            }
+        };
+        self.handoffs.lock().unwrap().remove(id);
+        result
     }
 
     async fn after_done(&self, id: &str) {
@@ -915,30 +1049,106 @@ pub fn has_files(dir: &Path) -> bool {
     std::fs::read_dir(dir).map(|mut rd| rd.next().is_some()).unwrap_or(false)
 }
 
+/// What [`move_merge`] did: files that could not be moved stay where they were.
+#[derive(Debug, Default)]
+pub struct MoveReport {
+    pub moved: usize,
+    /// Path relative to the source folder, and why it failed.
+    pub failed: Vec<(PathBuf, std::io::Error)>,
+}
+
+impl MoveReport {
+    /// True when Android refused the writes (SD cards without folder access).
+    pub fn denied(&self) -> bool {
+        self.failed.iter().any(|(_, e)| is_denied(e))
+    }
+}
+
+pub fn is_denied(e: &std::io::Error) -> bool {
+    matches!(e.kind(), std::io::ErrorKind::PermissionDenied | std::io::ErrorKind::ReadOnlyFilesystem)
+}
+
 /// Move every file under `src` into `dst`, merging folders and replacing files.
-/// Falls back to copy + delete across drives.
-pub fn move_merge(src: &Path, dst: &Path) -> Result<usize> {
-    let mut count = 0;
-    std::fs::create_dir_all(dst)?;
-    for entry in std::fs::read_dir(src)? {
-        let entry = entry?;
+/// Falls back to copy + delete across drives. Keeps going after a file fails:
+/// the ones that failed stay in `src`.
+pub fn move_merge(src: &Path, dst: &Path) -> MoveReport {
+    let mut report = MoveReport::default();
+    move_merge_into(src, dst, Path::new(""), &mut report);
+    report
+}
+
+fn move_merge_into(src: &Path, dst: &Path, rel: &Path, report: &mut MoveReport) {
+    let rd = match std::fs::read_dir(src) {
+        Ok(rd) => rd,
+        Err(e) => {
+            report.failed.push((rel.to_path_buf(), e));
+            return;
+        }
+    };
+    if let Err(e) = std::fs::create_dir_all(dst) {
+        // Every file below fails the same way: list them so they can be handed on.
+        for entry in rd.flatten() {
+            let r = rel.join(entry.file_name());
+            if entry.file_type().is_ok_and(|t| t.is_dir()) {
+                move_merge_into(&entry.path(), &dst.join(entry.file_name()), &r, report);
+            } else {
+                report.failed.push((r, std::io::Error::new(e.kind(), format!("creating {}: {e}", dst.display()))));
+            }
+        }
+        return;
+    }
+    for entry in rd.flatten() {
         let from = entry.path();
         let to: PathBuf = dst.join(entry.file_name());
-        if entry.file_type()?.is_dir() {
-            count += move_merge(&from, &to)?;
+        let r = rel.join(entry.file_name());
+        if entry.file_type().is_ok_and(|t| t.is_dir()) {
+            move_merge_into(&from, &to, &r, report);
             let _ = std::fs::remove_dir(&from);
         } else {
-            if to.exists() {
-                std::fs::remove_file(&to)?;
+            match move_file(&from, &to) {
+                Ok(()) => report.moved += 1,
+                Err(e) => report.failed.push((r, e)),
             }
-            if std::fs::rename(&from, &to).is_err() {
-                copy_file(&from, &to)?;
-                std::fs::remove_file(&from)?;
-            }
-            count += 1;
         }
     }
-    Ok(count)
+}
+
+fn move_file(from: &Path, to: &Path) -> std::io::Result<()> {
+    if std::fs::rename(from, to).is_ok() {
+        return Ok(());
+    }
+    copy_file(from, to).map_err(|e| std::io::Error::new(e.kind(), format!("writing {}: {e}", to.display())))?;
+    std::fs::remove_file(from)
+}
+
+/// Remove empty folders under `dir` (not `dir` itself).
+fn remove_empty_dirs(dir: &Path) {
+    let Ok(rd) = std::fs::read_dir(dir) else { return };
+    for e in rd.flatten() {
+        if e.file_type().is_ok_and(|t| t.is_dir()) {
+            remove_empty_dirs(&e.path());
+            let _ = std::fs::remove_dir(e.path());
+        }
+    }
+}
+
+/// Every file under `dir`, relative to it.
+pub fn list_files(dir: &Path) -> Vec<PathBuf> {
+    fn walk(dir: &Path, rel: &Path, out: &mut Vec<PathBuf>) {
+        let Ok(rd) = std::fs::read_dir(dir) else { return };
+        for e in rd.flatten() {
+            let r = rel.join(e.file_name());
+            if e.file_type().is_ok_and(|t| t.is_dir()) {
+                walk(&e.path(), &r, out);
+            } else {
+                out.push(r);
+            }
+        }
+    }
+    let mut out = vec![];
+    walk(dir, Path::new(""), &mut out);
+    out.sort();
+    out
 }
 
 /// Copy with 1 MiB writes. Android's shared storage (Music folders, SD
@@ -1021,6 +1231,25 @@ mod tests {
     }
 
     #[test]
+    fn merge_keeps_going_and_keeps_what_failed() {
+        let src = tempfile::tempdir().unwrap();
+        let dst = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(src.path().join("A")).unwrap();
+        std::fs::create_dir_all(src.path().join("B")).unwrap();
+        std::fs::write(src.path().join("A/1.flac"), b"a").unwrap();
+        std::fs::write(src.path().join("B/2.flac"), b"b").unwrap();
+        // "A" can't become a folder in the library: a file has that name.
+        std::fs::write(dst.path().join("A"), b"in the way").unwrap();
+        let r = move_merge(src.path(), dst.path());
+        assert_eq!(r.moved, 1);
+        assert_eq!(r.failed.len(), 1);
+        assert_eq!(r.failed[0].0, PathBuf::from("A/1.flac"));
+        assert!(src.path().join("A/1.flac").exists());
+        assert!(dst.path().join("B/2.flac").exists());
+        assert_eq!(list_files(src.path()), vec![PathBuf::from("A/1.flac")]);
+    }
+
+    #[test]
     fn merge_moves_into_existing_library() {
         let src = tempfile::tempdir().unwrap();
         let dst = tempfile::tempdir().unwrap();
@@ -1029,7 +1258,9 @@ mod tests {
         std::fs::create_dir_all(dst.path().join("A/B")).unwrap();
         std::fs::write(dst.path().join("A/B/1.flac"), b"old").unwrap();
         std::fs::write(dst.path().join("A/B/2.flac"), b"keep").unwrap();
-        assert_eq!(move_merge(src.path(), dst.path()).unwrap(), 1);
+        let r = move_merge(src.path(), dst.path());
+        assert_eq!(r.moved, 1);
+        assert!(r.failed.is_empty());
         assert_eq!(std::fs::read(dst.path().join("A/B/1.flac")).unwrap(), b"new");
         assert!(dst.path().join("A/B/2.flac").exists());
         assert!(!has_files(src.path()));

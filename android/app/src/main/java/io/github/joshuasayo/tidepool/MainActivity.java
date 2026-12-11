@@ -53,6 +53,7 @@ public class MainActivity extends Activity {
     private static final Pattern TIDAL_URL = Pattern.compile("https?://(?:[a-z]+\\.)?tidal\\.com/\\S+", Pattern.CASE_INSENSITIVE);
 
     private static final String TAG = "Tidepool";
+    private static final int REQ_SD = 41;
     private final Handler main = new Handler(Looper.getMainLooper());
     private WebView web;
     private LinearLayout panel;
@@ -94,7 +95,9 @@ public class MainActivity extends Activity {
     protected void onNewIntent(Intent intent) {
         super.onNewIntent(intent);
         setIntent(intent);
+        boolean pick = TidepoolService.ACTION_PICK_SD.equals(intent.getAction());
         handleIntent(intent);
+        if (pick) return;
         if (loaded && Storage.canWriteMusic(this)) web.loadUrl(TidepoolService.BASE + pendingPath);
     }
 
@@ -108,6 +111,11 @@ public class MainActivity extends Activity {
     // ---- Shared Tidal links ----------------------------------------------
 
     private void handleIntent(Intent intent) {
+        if (intent != null && TidepoolService.ACTION_PICK_SD.equals(intent.getAction())) {
+            intent.setAction(null); // once, not again after a rotation
+            pickSdFolder();
+            return;
+        }
         if (intent == null || !Intent.ACTION_SEND.equals(intent.getAction())) return;
         String text = intent.getStringExtra(Intent.EXTRA_TEXT);
         String path = text == null ? null : tidalPath(text);
@@ -116,6 +124,39 @@ public class MainActivity extends Activity {
         } else {
             pendingPath = path;
         }
+    }
+
+    // ---- SD card access ------------------------------------------------------
+
+    /** Android's folder picker, opened on the SD card: the user taps "Use this folder". */
+    private void pickSdFolder() {
+        try {
+            startActivityForResult(SdAccess.pickerIntent(this, TidepoolService.currentLibrary()), REQ_SD);
+        } catch (ActivityNotFoundException e) {
+            Toast.makeText(this, "This phone has no folder picker", Toast.LENGTH_LONG).show();
+        }
+    }
+
+    @Override
+    protected void onActivityResult(int request, int result, Intent data) {
+        super.onActivityResult(request, result, data);
+        if (request != REQ_SD) return;
+        Uri tree = data == null ? null : data.getData();
+        if (result != RESULT_OK || tree == null) return;
+        try {
+            SdAccess.keep(this, tree);
+        } catch (SecurityException e) {
+            Log.w(TAG, "sd access: could not keep " + tree, e);
+            Toast.makeText(this, "Android did not give access to that folder", Toast.LENGTH_LONG).show();
+            return;
+        }
+        String lib = TidepoolService.currentLibrary();
+        if (!lib.isEmpty() && SdAccess.isRemovable(this, new java.io.File(lib)) && SdAccess.find(this, new java.io.File(lib)) == null) {
+            Toast.makeText(this, "That folder doesn't hold the library folder. Choose the SD card itself.", Toast.LENGTH_LONG).show();
+            return;
+        }
+        Toast.makeText(this, "Tidepool can now save to the SD card", Toast.LENGTH_SHORT).show();
+        TidepoolService.sdAccessGranted();
     }
 
     /** "/album/123" for a text holding a Tidal link, like the web UI's paste handler. */
@@ -415,6 +456,17 @@ public class MainActivity extends Activity {
 
     /** `window.TidepoolAndroid` in the web UI. */
     private final class Bridge {
+        /** JSON: SD cards, and whether Tidepool may write to them. */
+        @JavascriptInterface
+        public String sdAccess() {
+            return SdAccess.statusJson(MainActivity.this, TidepoolService.currentLibrary());
+        }
+
+        @JavascriptInterface
+        public void allowSdAccess() {
+            main.post(MainActivity.this::pickSdFolder);
+        }
+
         @JavascriptInterface
         public String musicFolders() {
             return Storage.musicFoldersJson(MainActivity.this);

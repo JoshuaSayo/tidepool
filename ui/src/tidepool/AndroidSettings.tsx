@@ -23,8 +23,10 @@ import { TIDARR_API_URL } from "src/contants";
 import { handleForbidden, withAuthHeader } from "src/helpers/auth-utils";
 
 import {
+  allowAndroidSdAccess,
   androidBackgroundStatus,
   androidPhoneSettings,
+  androidSdAccess,
   fixAndroidBackground,
   PhoneSettingKey,
   PhoneSettings,
@@ -157,6 +159,52 @@ function KeepRunning() {
   );
 }
 
+/** Android lets apps save to an SD card only after the user picks it once in
+ * Android's folder picker. */
+function SdCardAccess() {
+  const [sd, setSd] = useState(androidSdAccess());
+
+  useEffect(() => {
+    const refresh = () => setSd(androidSdAccess());
+    const t = window.setInterval(refresh, 3_000);
+    document.addEventListener("visibilitychange", refresh);
+    return () => {
+      window.clearInterval(t);
+      document.removeEventListener("visibilitychange", refresh);
+    };
+  }, []);
+
+  if (!sd || sd.cards.length === 0) return null;
+  const allowed = sd.libraryOnSd ? sd.libraryAllowed : sd.cards.every((c) => c.allowed);
+  return (
+    <Stack direction="row" sx={{ gap: 1.5, py: 1.5, borderBottom: `1px solid ${tide.line}`, alignItems: "flex-start" }}>
+      <Box sx={{ flex: "1 1 auto" }}>
+        <Typography sx={{ fontWeight: 600 }}>SD card access</Typography>
+        <Typography variant="body2" sx={{ color: "text.secondary", mt: 0.25 }}>
+          {allowed
+            ? "Tidepool may save songs to the SD card."
+            : sd.libraryOnSd
+              ? 'Your library is on the SD card. Android asks once before Tidepool may save there: tap Allow, then "Use this folder" and Allow. Downloads that could not be moved are retried by themselves.'
+              : 'Needed only if you put the library on the SD card. Tap Allow, then "Use this folder" and Allow.'}
+        </Typography>
+        <Box sx={{ mt: 1 }}>
+          <Chip
+            size="small"
+            color={allowed ? "success" : sd.libraryOnSd ? "warning" : "default"}
+            icon={allowed ? <CheckCircle /> : undefined}
+            label={allowed ? "Allowed" : "Not allowed yet"}
+          />
+        </Box>
+      </Box>
+      {!allowed && (
+        <Button size="small" variant="outlined" onClick={() => allowAndroidSdAccess()} sx={{ flex: "0 0 auto" }} data-testid="btn-allow-sd">
+          Allow
+        </Button>
+      )}
+    </Stack>
+  );
+}
+
 /** Wi-Fi only, charging only, low storage, running in the background, songs
  * already on the phone, watched playlists. */
 export function PhoneRules() {
@@ -193,6 +241,7 @@ export function PhoneRules() {
         extra={<Chip size="small" label={s.charging ? "Charging now" : "Not charging now"} color={s.charging ? "success" : "default"} />}
       />
       <KeepRunning />
+      <SdCardAccess />
       <Toggle
         title="Pause when storage is low"
         hint="Downloads wait when less than 1 GB is free where the library is, and continue once there is room again."

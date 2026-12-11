@@ -111,6 +111,8 @@ pub fn router(state: Arc<AppState>) -> Router {
         .route("/api/api-key/regenerate", post(r::api_key_regenerate))
         .route("/api/stream/sign/{id}", get(proxy::stream_sign))
         .route("/api/tidepool/hold", post(r::hold))
+        .route("/api/tidepool/handoff", get(r::handoff_list))
+        .route("/api/tidepool/handoff/{id}", post(r::handoff_done))
         .route("/api/tidepool/update", get(r::update_status).post(r::update_settings))
         .route("/api/tidepool/update/check", post(r::update_check))
         .route("/api/tidepool/update/install", post(r::update_install))

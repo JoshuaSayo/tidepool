@@ -1,6 +1,6 @@
 [package]
 name = "tidepool"
-version = "0.2.2"
+version = "0.2.3"
 edition = "2021"
 description = "Lightweight, Docker-free Tidal downloader with a web UI. A native Rust port of Tidarr and tiddl."
 license = "MIT"

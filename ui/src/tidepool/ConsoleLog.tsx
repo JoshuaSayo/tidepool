@@ -26,6 +26,7 @@ export function lineKind(line: string): Kind {
   const l = line.replace(ANSI, "").trim();
   if (!l) return "plain";
   if (/^-{4,}$|^={3,}/.test(l)) return "rule";
+  if (/^↳/.test(l)) return "error";
   if (/^(❌|⛔)|\berror\b|failed:/i.test(l) && !/\b0 failed\b/.test(l)) return "error";
   if (/^(✅|✔)|^Downloaded |^Moved |complete\.?$/i.test(l)) return "ok";
   if (/^(⚠️|⏳|🚫)|rate limit|can't stream/i.test(l)) return "warn";
@@ -43,7 +44,8 @@ function tally(lines: string[]) {
     if (/^✅ (Downloaded|Overwrote) /.test(l)) done++;
     else if (/^⏭️ (Already downloaded|Exists) /.test(l)) skipped++;
     const k = lineKind(l);
-    if ((k === "error" || k === "warn") && !/^⏳/.test(l)) problems++;
+    // "↳" lines detail the problem on the line above.
+    if ((k === "error" || k === "warn") && !/^(⏳|↳)/.test(l)) problems++;
   }
   return { done, skipped, problems };
 }
