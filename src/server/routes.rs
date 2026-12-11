@@ -378,6 +378,19 @@ pub async fn not_implemented() -> Response {
 
 // ---- Android (Tidepool only) ----
 
+/// Downloads the Android app should copy to the SD card itself.
+pub async fn handoff_list(State(st): State<Arc<AppState>>) -> Json<Value> {
+    Json(Value::Array(st.queue.handoffs()))
+}
+
+/// `{ moved, failed: [{ file, error }], error }` from the Android app.
+pub async fn handoff_done(State(st): State<Arc<AppState>>, Path(id): Path<String>, raw: Bytes) -> ApiResult {
+    let result: crate::queue::HandoffResult =
+        serde_json::from_slice(&raw).map_err(|_| bad_request("Request body must be a valid JSON object"))?;
+    let ok = st.queue.finish_handoff(&id, result);
+    Ok(Json(json!({ "ok": ok })).into_response())
+}
+
 /// `{ "reason": "Waiting for Wi-Fi" }` holds downloads, `{ "reason": null }` releases them.
 pub async fn hold(State(st): State<Arc<AppState>>, raw: Bytes) -> ApiResult {
     let map = body(&raw, &[])?;

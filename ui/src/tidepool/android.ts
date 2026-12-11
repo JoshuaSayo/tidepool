@@ -17,6 +17,10 @@ type Bridge = {
   installUpdate?(url: string, sha256: string): void;
   /** JSON `AndroidUpdateState`. */
   updateState?(): string;
+  /** JSON `SdAccess`. */
+  sdAccess?(): string;
+  /** Opens Android's folder picker on the SD card. */
+  allowSdAccess?(): void;
 };
 
 function bridge(): Bridge | undefined {
@@ -110,4 +114,22 @@ export function androidUpdateState(): AndroidUpdateState | undefined {
   } catch {
     return undefined;
   }
+}
+
+export type SdAccess = {
+  cards: { label: string; path: string; allowed: boolean }[];
+  library: string;
+  /** The library folder is on an SD card. */
+  libraryOnSd: boolean;
+  /** Tidepool may write to the library's SD card (Android's folder access). */
+  libraryAllowed: boolean;
+};
+
+/** SD cards and Tidepool's access to them (undefined outside the app or in older app builds). */
+export function androidSdAccess(): SdAccess | undefined {
+  return parse<SdAccess>(bridge()?.sdAccess?.());
+}
+
+export function allowAndroidSdAccess() {
+  bridge()?.allowSdAccess?.();
 }
